@@ -20,7 +20,7 @@ import { firstRow } from '../../lib/rows.ts'
 
 // Tutup gelombang = attendance: the attendance sheet, closing with who came, and Koreksi kehadiran.
 
-// What closing records for those who can't be Hadir; Koreksi kehadiran turns only the second into Hadir
+// What closing records for those who can't be Hadir. Only words: tidakIkutAuto is what Koreksi kehadiran goes by.
 const BELUM_BAYAR_REASON = 'belum bayar biaya wisuda'
 const BELUM_LUNAS_REASON = 'biaya kuliah belum lunas'
 
@@ -156,14 +156,10 @@ const endingOf = (r: InRound, hadir: Set<string>): { outcome: Outcome; tidakIkut
       : r.word === 'belum_lunas' ? { outcome: 'tidak_ikut', tidakIkutReason: BELUM_LUNAS_REASON, tidakIkutAuto: true }
         : { outcome: 'tidak_ikut', tidakIkutReason: r.tidakIkutReason, tidakIkutAuto: false }
 
-// A Tidak ikut closing wrote itself, for a payment: "biaya kuliah belum lunas", or "belum bayar biaya wisuda" for one who
-// paid at the venue (owner, 2026-12-09). Koreksi turns it into Hadir once paid, never into Tidak hadir.
-const automaticTidakIkut = (e: { tidakIkutReason: string | null; tidakIkutAuto: boolean }) =>
-  e.tidakIkutAuto && (e.tidakIkutReason === BELUM_LUNAS_REASON || e.tidakIkutReason === BELUM_BAYAR_REASON)
-
-// Koreksi kehadiran can change what an entry ended as: Hadir and Tidak hadir, and an automatic Tidak ikut into Hadir
-export const correctable = (e: { outcome: Outcome | null; tidakIkutReason: string | null; tidakIkutAuto: boolean }) =>
-  e.outcome === 'hadir' || e.outcome === 'tidak_hadir' || (e.outcome === 'tidak_ikut' && automaticTidakIkut(e))
+// Koreksi kehadiran can change what an entry ended as: Hadir and Tidak hadir, and into Hadir a Tidak ikut closing wrote
+// itself for a payment (owner, 2026-12-09), which never becomes Tidak hadir
+export const correctable = (e: { outcome: Outcome | null; tidakIkutAuto: boolean }) =>
+  e.outcome === 'hadir' || e.outcome === 'tidak_hadir' || (e.outcome === 'tidak_ikut' && e.tidakIkutAuto)
 
 /**
  * Catat kehadiran dan tutup, after the ceremony. The students staff ticked become Hadir (Sudah diwisuda),
@@ -266,7 +262,7 @@ export async function fixAttendanceIn(tx: DbOrTx, roundId: string, body: z.infer
     // Koreksi kehadiran would take that entry, the refusal points to it; nowhere else.
     const [owner] = await tx.select({ profileId: wisudaRecords.studentProfileId }).from(wisudaRecords).where(eq(wisudaRecords.id, body.id))
     const [theirs] = owner
-      ? await tx.select({ name: graduationRounds.name, closedAt: graduationRounds.closedAt, outcome: wisudaEntries.outcome, tidakIkutReason: wisudaEntries.tidakIkutReason, tidakIkutAuto: wisudaEntries.tidakIkutAuto }).from(wisudaEntries).innerJoin(graduationRounds, eq(graduationRounds.id, wisudaEntries.roundId))
+      ? await tx.select({ name: graduationRounds.name, closedAt: graduationRounds.closedAt, outcome: wisudaEntries.outcome, tidakIkutAuto: wisudaEntries.tidakIkutAuto }).from(wisudaEntries).innerJoin(graduationRounds, eq(graduationRounds.id, wisudaEntries.roundId))
         .where(and(eq(wisudaEntries.studentProfileId, owner.profileId), gt(graduationRounds.closedAt, round.closedAt))).orderBy(desc(graduationRounds.closedAt)).limit(1)
       : []
     const [after] = theirs ? await tx.select({ id: graduationRounds.id }).from(graduationRounds).where(gt(graduationRounds.closedAt, theirs.closedAt!)).limit(1) : []
@@ -287,12 +283,10 @@ export async function fixAttendanceIn(tx: DbOrTx, roundId: string, body: z.infer
   const from = entry.outcome!
   const to: Outcome = body.hadir ? 'hadir' : 'tidak_hadir'
   if (from === to) throw new AppError(400, 'FIX_NOT_ALLOWED', `Kehadirannya sudah tercatat ${OUTCOME_WORDS[to]} di ${round.name}. Tidak ada yang diubah.`)
-  const automatic = automaticTidakIkut(entry)
-  if (from === 'tidak_ikut' && automatic && to !== 'hadir') {
-    const after = entry.tidakIkutReason === BELUM_LUNAS_REASON ? 'setelah biaya kuliahnya lunas' : 'setelah biaya wisudanya ditandai dibayar'
-    throw new AppError(400, 'FIX_NOT_ALLOWED', `Tercatat Tidak ikut (${entry.tidakIkutReason}) di ${round.name}. Koreksinya hanya menjadi Hadir, ${after}.`)
+  if (from === 'tidak_ikut' && entry.tidakIkutAuto && to !== 'hadir') {
+    throw new AppError(400, 'FIX_NOT_ALLOWED', `Tercatat Tidak ikut (${entry.tidakIkutReason}) di ${round.name}. Koreksinya hanya menjadi Hadir, setelah biaya wisudanya ditandai dibayar dan biaya kuliahnya lunas.`)
   }
-  if (from === 'tidak_ikut' && !automatic) {
+  if (from === 'tidak_ikut' && !entry.tidakIkutAuto) {
     throw new AppError(400, 'FIX_NOT_ALLOWED', `Tercatat Tidak ikut (${entry.tidakIkutReason}) di ${round.name}, jadi kehadirannya tidak bisa dikoreksi. Hanya Tidak ikut karena biaya kuliah belum lunas atau belum bayar biaya wisuda yang bisa menjadi Hadir.`)
   }
   const at = new Date()

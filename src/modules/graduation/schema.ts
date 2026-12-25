@@ -49,7 +49,7 @@ export const wisudaEntries = pgTable('wisuda_entries', {
   joinedAt: timestamp({ withTimezone: true }).notNull(),
   tidakIkutReason: text(),
   // The reason is the one closing wrote itself ("belum bayar biaya wisuda", "biaya kuliah belum lunas"), not one staff typed:
-  // only an automatic "biaya kuliah belum lunas" can be corrected to Hadir (Koreksi kehadiran)
+  // only an automatic one can be corrected to Hadir (Koreksi kehadiran)
   tidakIkutAuto: boolean().notNull().default(false),
   outcome: wisudaOutcomeEnum(),
   createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),

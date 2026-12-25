@@ -164,8 +164,9 @@ export async function saveNilaiSheet(offeringId: string, input: NilaiSheetInput,
 /**
  * One Simpan nilai inside the caller's transaction, which already holds lockRounds and classRowsShared. Locks the class row, then its rows;
  * every refusal comes before any write. Returns the sheet and how many rows changed. A value equal to the stored one is no change: no write, no audit, no Lulus check.
+ * `ifStale` is what NILAI_BERUBAH tells the person to do next.
  */
-async function applyNilaiSheet(tx: DbOrTx, offeringId: string, input: NilaiSheetInput, viewer: SessionUser, actor: Actor): Promise<{ sheet: NilaiSheet; changed: number }> {
+async function applyNilaiSheet(tx: DbOrTx, offeringId: string, input: NilaiSheetInput, viewer: SessionUser, actor: Actor, ifStale = 'Periksa nilainya, lalu simpan lagi.'): Promise<{ sheet: NilaiSheet; changed: number }> {
   const [o] = await tx.select({ termId: classOfferings.termId, cancelledAt: classOfferings.cancelledAt, weights: perComponent(weight) })
     .from(classOfferings).where(eq(classOfferings.id, offeringId)).for('update')
   if (!o) throw offeringNotFound()
@@ -204,7 +205,7 @@ async function applyNilaiSheet(tx: DbOrTx, offeringId: string, input: NilaiSheet
     const s = firstRow(await tx.select({ name: users.name }).from(studentProfiles).innerJoin(students, eq(students.id, studentProfiles.studentId))
       .innerJoin(users, eq(users.id, students.userId)).where(eq(studentProfiles.id, stale.ch.row.studentProfileId)))
     const now = num(stale.ch.row.scores[stale.c])
-    throw new AppError(409, 'NILAI_BERUBAH', `Nilai ${LABEL[stale.c].toLowerCase()} ${s.name} baru diubah orang lain (sekarang ${now ?? 'kosong'}). Periksa nilainya, lalu simpan lagi. Tidak ada yang disimpan.`, { enrollmentId: stale.ch.row.id })
+    throw new AppError(409, 'NILAI_BERUBAH', `Nilai ${LABEL[stale.c].toLowerCase()} ${s.name} baru diubah orang lain (sekarang ${now ?? 'kosong'}). ${ifStale} Tidak ada yang disimpan.`, { enrollmentId: stale.ch.row.id })
   }
 
   const locked = await lockedByLulus(tx, [...new Set(changes.map((ch) => ch.row.studentProfileId))])
@@ -330,14 +331,14 @@ export async function importNilaiSheet(offeringId: string, rows: SheetRow[], vie
       await lockRounds(tx)
       await classRowsShared(tx)
       try {
-        changed = (await applyNilaiSheet(tx, offeringId, { rows: planned.map((p) => ({ enrollmentId: p.enrollmentId, scores: p.scores, before: p.before })) }, viewer, actor)).changed
+        // The same file would be refused again: an import is put right with a fresh template, not a second save
+        const ifStale = 'Unduh template lagi, isi ulang, lalu unggah.'
+        changed = (await applyNilaiSheet(tx, offeringId, { rows: planned.map((p) => ({ enrollmentId: p.enrollmentId, scores: p.scores, before: p.before })) }, viewer, actor, ifStale)).changed
       } catch (err) {
         // A Lulus student or a nilai changed since the download names the row; the other refusals concern the whole file
         const id = err instanceof AppError && (err.code === 'NILAI_TERKUNCI' || err.code === 'NILAI_BERUBAH') ? (err.details as { enrollmentId: string }).enrollmentId : undefined
         const at = planned.find((p) => p.enrollmentId === id)
-        // The same file would be refused again: an import is put right with a fresh template, not a second save
-        const text = (err as AppError).code === 'NILAI_BERUBAH' ? (err as AppError).message.replace('Periksa nilainya, lalu simpan lagi.', 'Unduh template lagi, isi ulang, lalu unggah.') : (err as AppError).message
-        if (at) throw importFailed([{ row: at.row, message: text }], columns)
+        if (at) throw importFailed([{ row: at.row, message: (err as AppError).message }], columns)
         throw err
       }
       if (dryRun) throw rollback

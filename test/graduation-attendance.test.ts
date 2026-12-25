@@ -184,7 +184,7 @@ test('a paid student not lunas at closing becomes Tidak ikut "biaya kuliah belum
   expect(await entryOf(round.id, dewi.profileId)).toMatchObject({ outcome: 'tidak_ikut' })
   // Tidak ikut "biaya kuliah belum lunas" only ever becomes Hadir: its refusal says so, without contradicting itself
   const toAway = await errorOf(await fix(round.id, { id: dewi.id, hadir: false, reason: 'Salah' }))
-  expect(toAway).toMatchObject({ code: 'FIX_NOT_ALLOWED', message: `Tercatat Tidak ikut (biaya kuliah belum lunas) di ${round.name}. Koreksinya hanya menjadi Hadir, setelah biaya kuliahnya lunas.` })
+  expect(toAway).toMatchObject({ code: 'FIX_NOT_ALLOWED', message: `Tercatat Tidak ikut (biaya kuliah belum lunas) di ${round.name}. Koreksinya hanya menjadi Hadir, setelah biaya wisudanya ditandai dibayar dan biaya kuliahnya lunas.` })
 
   // Kasir now shows lunas: Hadir, read fresh
   fakeKasir.accounts = [{ nim: dewi.nim, name: 'Dewi', totalFee: 20_000_000, paidAmount: 20_000_000 }]
@@ -208,7 +208,7 @@ test('Koreksi makes an automatic "belum bayar biaya wisuda" Hadir once the fee i
   // Paid at the venue, but not ticked yet
   expect((await errorOf(await fix(round.id, { id: citra.id, hadir: true, reason: 'Bayar di tempat' }))).code).toBe('BELUM_BAYAR')
   expect(await errorOf(await fix(round.id, { id: citra.id, hadir: false, reason: 'Salah' }))).toMatchObject({ code: 'FIX_NOT_ALLOWED',
-    message: `Tercatat Tidak ikut (belum bayar biaya wisuda) di ${round.name}. Koreksinya hanya menjadi Hadir, setelah biaya wisudanya ditandai dibayar.` })
+    message: `Tercatat Tidak ikut (belum bayar biaya wisuda) di ${round.name}. Koreksinya hanya menjadi Hadir, setelah biaya wisudanya ditandai dibayar dan biaya kuliahnya lunas.` })
   // The tick belongs to an open gelombang: the next one takes her in, she is ticked there, and Koreksi takes her out
   const next = await (await post('/api/graduation-rounds', { name: 'Gelombang Berikutnya', registrationClosesOn: '2099-03-31', paymentInstructions: 'Bayar', ceremonyAt: null, location: null })).json()
   expect((await statusOf(citra.id)).roundId).toBe(next.id)
@@ -509,6 +509,21 @@ test('closing marks the reasons it writes itself, so a staff reason with the sam
   expect(await errorOf(refused)).toMatchObject({ code: 'FIX_NOT_ALLOWED', message: expect.stringContaining('Tercatat Tidak ikut (biaya kuliah belum lunas)') })
   // The automatic one is corrected, and the marker goes with the outcome
   expect((await fix(round.id, { id: auto.id, hadir: true, reason: 'Ternyata lunas' })).status).toBe(204)
+  expect(await entryOf(round.id, auto.profileId)).toMatchObject({ outcome: 'hadir', tidakIkutReason: null, tidakIkutAuto: false })
+})
+
+// The flag decides, never the words: an entry closed before a rewording keeps its old reason and is still corrected
+test('Koreksi takes an automatic Tidak ikut whatever its saved reason says', async () => {
+  const round = await makeRound({ ...PASSED, name: 'Gelombang 1' })
+  const auto = await student(round.id, { name: 'Ayu', feePaid: true, owes: 4_500_000 })
+  expect((await close(round.id, [])).status).toBe(200)
+  await db.update(wisudaEntries).set({ tidakIkutReason: 'kata-kata lama' }).where(eq(wisudaEntries.studentProfileId, auto.profileId))
+  expect((await get(`/api/graduation-rounds/${round.id}/candidates`)).map((c: { correctable: boolean }) => c.correctable)).toEqual([true])
+  expect(await errorOf(await fix(round.id, { id: auto.id, hadir: false, reason: 'Salah' }))).toMatchObject({ code: 'FIX_NOT_ALLOWED',
+    message: 'Tercatat Tidak ikut (kata-kata lama) di Gelombang 1. Koreksinya hanya menjadi Hadir, setelah biaya wisudanya ditandai dibayar dan biaya kuliahnya lunas.' })
+  await ownerDb.execute(sql`update students set paid_amount = total_fee`)
+  const fixed = await fix(round.id, { id: auto.id, hadir: true, reason: 'Ternyata lunas' })
+  expect(fixed.status, await fixed.clone().text()).toBe(204)
   expect(await entryOf(round.id, auto.profileId)).toMatchObject({ outcome: 'hadir', tidakIkutReason: null, tidakIkutAuto: false })
 })
 

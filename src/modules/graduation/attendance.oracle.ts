@@ -189,7 +189,7 @@ function run(plan: Plan): Seen[] {
       const e = entries.G1!.get(s.i)
       const from = e?.outcome
       const to = s.hadir ? 'hadir' : 'tidak_hadir'
-      const automatic = !!e && e.auto && (e.reason === BELUM_BAYAR || e.reason === BELUM_LUNAS)
+      const automatic = !!e && e.auto
       if (!closed.has('G1')) answer = 'ROUND_NOT_CLOSED'
       else if (closed.has('G2')) answer = 'LATER_ROUND_CLOSED'
       else if (!e) answer = 'STUDENT_NOT_IN_ROUND'
