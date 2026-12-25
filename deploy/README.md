@@ -387,7 +387,7 @@ A broken rule means data the screens should never have produced. Read the run's 
 
 ## Restore
 
-Tested on Coolify on 2026-12-11, and the restore over the live database on 2026-12-13 on a copy; see [Last test](#last-test). Anything saved after the backup was taken is lost.
+Tested on Coolify on 2026-12-11 and 2026-12-25, and the restore over the live database on 2026-12-13 on a copy; see [Last test](#last-test). Anything saved after the backup was taken is lost.
 
 1. Stop the API (the API resource → Stop), so nobody writes into a half-restored database.
 2. Restore the backup into a new database, `academic_restore`, then swap the names. Don't restore over `academic_prod` itself. `pg_restore --clean` drops only what the backup holds, so a table a later release added stays behind. Its foreign keys stop the older tables from being dropped, the database ends up holding rows from two dates, and the next deploy's `migrate` fails on a table that already exists (SAK-99). A new database starts empty, and if anything in the restore fails, nothing is kept and `academic_prod` is untouched.
@@ -454,4 +454,12 @@ The test didn't restore into production or redeploy the API on a restored databa
 1. **The old step, `pg_restore --clean --if-exists` over the live database**, on a copy: it exited 1 with 18 errors. `users`, `student_profiles` and `courses` couldn't be dropped and kept their rows, `prior_course_grades` stayed, and the migrations table went back to 25 entries. The next `migrate` then failed with `relation "prior_course_grades" already exists`, which would leave the API down.
 2. **Step 2 above**, the new database, `--single-transaction --exit-on-error` and the rename: it restored without errors. A rename made to fail with `-1` left both names as they were. The row written after the dump was gone, `prior_course_grades` was gone, and the migrations table had 25 entries. The older release's `migrate` (up to 0024) ran, the API's own role `academic_app` could read the tables, and migrating forward to 0028 worked too.
 
-Not tested: the nightly backup's file through these commands, and these commands on Coolify.
+2026-12-25, step 2's `create database` and `pg_restore` commands on the production server (Coolify → Servers → Terminal), into a separate database, `academic_restore_test`, dropped after each backup. The live database was only read, and nothing was stopped.
+
+1. **Nightly backup:** the 2026-12-24 18:00 UTC file, from its folder on the server, restored in 2 seconds without errors. All 37 tables had as many rows as in the live database, with 345 students in both.
+2. **Pre-deploy dump:** the 2026-12-24 14:46 UTC dump restored in 1 second without errors. The only difference was the migrations table, 35 entries against 36, because the dump is made before the deploy's own migration runs.
+3. **Permissions:** in both, `academic_app` could read the same 36 tables as in the live database, before any `migrate`.
+
+The test compared the number of rows in each table, not what is in them.
+
+Not tested on Coolify: stopping the API, swapping the names and redeploying on the restored database. The uploads were last restored on 2026-12-11, when the volume was still empty.
