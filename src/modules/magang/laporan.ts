@@ -33,8 +33,8 @@ import type { courseGaps } from '../offerings/nilai-math.ts'
 import { classOfferings, enrollments } from '../offerings/schema.ts'
 import { latestMagang, magang, magangPlaces, tugasAkhir } from './schema.ts'
 import { countedMagang, passed } from './nilai.ts'
-import { clearPembimbingGrade, examAverageSql, examDoneSql, hasGradeParts, pembimbingClash } from './grades.ts'
-import { MagangBulkResult, inactivePembimbing } from './service.ts'
+import { examAverageSql, examDoneSql, hasGradeParts } from './grades.ts'
+import { MagangBulkResult, reopenMagang, reopenUnder } from './service.ts'
 import { firstRow } from '../../lib/rows.ts'
 
 // What the upload does: the laporan is received (it waits for its nilai and Luluskan; since 2026-11-28 the upload never
@@ -56,6 +56,7 @@ const notStudying = (status: StudentStatus) => new AppError(409, 'NOT_STUDYING',
     : `Statusnya ${STUDENT_STATUS_LABELS[status]}. Ubah statusnya ke In house dulu, lalu unggah laporan akhir.`)
 const magangRequired = (message = 'Mahasiswa ini belum magang, atau magangnya berhenti. Mulai magang dulu dengan tanggal Mulai yang sebenarnya, lalu catat Kembali dari tempat magang.') =>
   new AppError(409, 'MAGANG_REQUIRED', message)
+const undoLulusFirst = () => new AppError(409, 'USE_URUNGKAN_LULUS', 'Urungkan lulus dulu, lalu urungkan laporannya.')
 const stepChanged = () => new AppError(409, 'LANGKAH_BERUBAH', 'Langkah terakhirnya sudah berubah. Muat ulang halaman, lalu coba lagi.')
 // A status step after the laporan: Naik program can be undone first; any other is a later step, so the laporan stays
 const laterThanLaporan = (p: Period) => p.status === 'naik_program'
@@ -329,7 +330,7 @@ export async function luluskanIn(tx: DbOrTx, target: BulkTarget, actor: Actor, t
     }
     // The day that decides the gelombang: the tugas akhir's for D3, else the laporan's (latest_magang)
     const final = firstRow(await tx.select({ on: latestMagang.finalReceivedOn }).from(latestMagang).where(eq(latestMagang.studentProfileId, r.id)))
-    await becomeLulus(tx, r.id, today, final.on!, 'luluskan', actor)
+    await becomeLulus(tx, r.id, today, final.on!, actor)
     changed.push(r.id)
   }
   return { changed: changed.length, changedIds: changed, skipped }
@@ -356,17 +357,16 @@ async function laporanIsLatest(tx: DbOrTx, current: Period, magangId: string): P
 // The rounds lock, then the entry: the order every wisuda write takes
 export async function lockEntry(tx: DbOrTx, profileId: string) {
   await lockRounds(tx)
-  const [entry] = await tx.select({ id: studentProfiles.id, alumniStatus: studentProfiles.alumniStatus }).from(studentProfiles).where(eq(studentProfiles.id, profileId)).for('no key update')
+  const [entry] = await tx.select({ id: studentProfiles.id }).from(studentProfiles).where(eq(studentProfiles.id, profileId)).for('no key update')
   if (!entry) throw studentNotFound()
   return entry
 }
 
 /**
  * Urungkan unggah laporan, for a laporan on the wrong student, while the upload is the latest step: the laporan goes (to
- * the Drive trash), with the Lulus it made and its wisuda record, and a magang the upload ended runs again, back to
- * Training from Mulai. The magang reopened is the one the removed period names (status_periods.magang_id). Its dosen
- * pembimbing must still be active; otherwise `supervisorId` takes it over, and without one the undo is refused naming the
- * dosen, as Urungkan kembali does.
+ * the Drive trash), and a magang the upload ended runs again, back to Training from Mulai. Its dosen pembimbing must still
+ * be active; otherwise `supervisorId` takes it over, and without one the undo is refused naming the dosen, as Urungkan
+ * kembali does. After Luluskan, Urungkan lulus comes first.
  */
 export async function undoLaporan(input: z.infer<typeof LaporanUndoBody>, actor: Actor): Promise<void> {
   let driveId: string
@@ -379,46 +379,35 @@ export async function undoLaporan(input: z.infer<typeof LaporanUndoBody>, actor:
       await assertCarriedOpen(tx, entry.id, look)
       const m = look.latest
       if (!m?.laporanDriveId) throw stepChanged()
-      let removed: Period | undefined
-      let wisudaRecordId: string | undefined
       let current = look.period
-      if (current.status === 'lulus') ({ removed, current, wisudaRecordId } = await removeLulus(tx, entry.id, entry.alumniStatus, 'unggah', actor))
-      else if (current.status !== 'in_house' || !(await laporanIsLatest(tx, current, m.id))) throw laterThanLaporan(current)
+      if (current.status === 'lulus') throw undoLulusFirst()
+      if (current.status !== 'in_house' || !(await laporanIsLatest(tx, current, m.id))) throw laterThanLaporan(current)
       // A D3 tugas akhir stands on this laporan, the entry's own or one carried to the D3 entry (latest_magang)
       const [ta] = await tx.select({ id: tugasAkhir.id }).from(tugasAkhir).innerJoin(latestMagang, eq(latestMagang.studentProfileId, tugasAkhir.studentProfileId))
         .where(and(eq(latestMagang.magangId, m.id), isNotNull(tugasAkhir.driveId)))
       if (ta) throw new AppError(409, 'TUGAS_AKHIR_ADA', 'Tugas akhirnya sudah diunggah. Urungkan unggah tugas akhir dulu, lalu urungkan unggah laporan.')
-      // After the step checks, so a Lulus is named first (Urungkan lulus). The nilai ujian laporan magang was given for this
-      // laporan; it is emptied first, by hand, so none is lost without a word. Dosen picked alone stay.
+      // The nilai ujian laporan magang was given for this laporan; it is emptied first, by hand, so none is lost without a
+      // word. Dosen picked alone stay.
       if (await hasGradeParts(tx, { exam: 'ujian_laporan', magangId: m.id })) {
         throw new AppError(409, 'NILAI_ADA', 'Nilai ujian laporan magangnya sudah diisi untuk laporan ini. Kosongkan nilainya dulu, lalu urungkan unggah laporan.')
       }
       // The upload recorded this magang's Kembali: the In house period that Kembali began goes too
-      if (m.endedByLaporan && current.status === 'in_house') {
+      if (m.endedByLaporan) {
         if (current.magangId !== m.id) throw stepChanged()
-        ;({ removed, current } = await removeLatestPeriod(tx, entry.id, actor))
+        ;({ current } = await removeLatestPeriod(tx, entry.id, actor))
       }
       await tx.update(magang).set({ laporanDriveId: null, laporanName: null, laporanReceivedOn: null, laporanReceivedAt: null, endedByLaporan: false, updatedAt: new Date() }).where(eq(magang.id, m.id))
-      let reopened: { magangId: string; supervisorId: string; replacement?: string } | null = null
-      if (current.status === 'training') {
-        if (!removed?.magangId) throw new Error(`entry ${entry.id}: the ${STUDENT_STATUS_LABELS[removed?.status ?? 'lulus']} period above Training names no magang to reopen`)
-        const r = firstRow(await tx.select({ supervisorId: magang.supervisorId }).from(magang).where(eq(magang.id, removed.magangId)))
-        reopened = { magangId: removed.magangId, supervisorId: r.supervisorId }
-        const inactive = await inactivePembimbing(tx, r.supervisorId)
-        if (inactive) {
-          if (!input.supervisorId) throw new AppError(409, 'PEMBIMBING_TIDAK_AKTIF', inactive)
-          // A Lulus being undone locks the nilai, so Isi nilai can't free the dosen (SAK-84)
-          const clash = await pembimbingClash(tx, reopened.magangId, input.supervisorId, look.period.status === 'lulus' ? 'lulus' : 'kembali')
-          if (clash) throw new AppError(409, 'DOSEN_SAMA', clash)
-          reopened.replacement = input.supervisorId
-        }
-        await tx.update(magang).set({ endedOn: null, endedAs: null, ...(reopened.replacement && { supervisorId: reopened.replacement }), updatedAt: new Date() }).where(eq(magang.id, reopened.magangId))
-        if (reopened.replacement) await clearPembimbingGrade(tx, reopened.magangId)
+      let replacement: string | undefined
+      if (m.endedByLaporan) {
+        const under = await reopenUnder(tx, m, input.supervisorId)
+        if (under.code) throw new AppError(409, under.code, under.refused)
+        replacement = under.replacement
+        await reopenMagang(tx, m.id, replacement)
       }
       await recordAudit({
         actorId: actor.id, action: 'magang.laporan_undone', entityType: 'student', entityId: entry.id,
-        before: { status: look.period.status, laporanDriveId: m.laporanDriveId, laporanName: m.laporanName, laporanReceivedOn: m.laporanReceivedOn, ...(wisudaRecordId && { wisudaRecordId }), ...(reopened && { supervisorId: reopened.supervisorId }) },
-        after: { status: current.status, statusSince: current.startedOn, magangReopened: reopened?.magangId ?? null, ...(reopened?.replacement && { supervisorId: reopened.replacement }) }, ip: actor.ip,
+        before: { status: look.period.status, laporanDriveId: m.laporanDriveId, laporanName: m.laporanName, laporanReceivedOn: m.laporanReceivedOn, ...(m.endedByLaporan && { supervisorId: m.supervisorId }) },
+        after: { status: current.status, statusSince: current.startedOn, magangReopened: m.endedByLaporan ? m.id : null, ...(replacement && { supervisorId: replacement }) }, ip: actor.ip,
       }, tx)
       return m.laporanDriveId
     })
@@ -435,9 +424,8 @@ export async function undoLaporan(input: z.infer<typeof LaporanUndoBody>, actor:
 
 /**
  * Urungkan lulus, after a separate Luluskan: the Lulus period and the wisuda record go, and the laporan stays, so the
- * student is back to waiting for Luluskan (Laporan diterima). A Lulus the upload made is undone with Urungkan unggah
- * laporan instead. Each student is undone or skipped and named with the one cause, so a refusal never stops the others;
- * a refusal is raised before anything is written for that student.
+ * student is back to waiting for Luluskan (Laporan diterima). Each student is undone or skipped and named with the one
+ * cause, so a refusal never stops the others; a refusal is raised before anything is written for that student.
  */
 export async function undoLulus(input: z.infer<typeof LulusUndoBody>, actor: Actor): Promise<MagangBulkResult> {
   try {
@@ -451,7 +439,7 @@ export async function undoLulus(input: z.infer<typeof LulusUndoBody>, actor: Act
         try {
           const was = await currentPeriod(tx, r.id)
           if (was.status !== 'lulus') throw stepChanged()
-          const { current, wisudaRecordId } = await removeLulus(tx, r.id, r.alumniStatus, 'luluskan', actor)
+          const { current, wisudaRecordId } = await removeLulus(tx, r.id, r.alumniStatus, actor)
           await recordAudit({
             actorId: actor.id, action: 'student.lulus_undone', entityType: 'student', entityId: r.id,
             before: { status: 'lulus', statusSince: was.startedOn, wisudaRecordId }, after: { status: current.status, statusSince: current.startedOn }, ip: actor.ip,

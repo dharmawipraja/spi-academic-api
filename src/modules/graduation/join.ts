@@ -7,8 +7,6 @@ import { addStep, currentPeriod, removeLatestPeriod } from '../students/periods.
 import { studentProfiles } from '../students/schema.ts'
 import { currentRound } from './rounds.ts'
 import { graduationRounds, wisudaEntries, wisudaRecords } from './schema.ts'
-import type { LulusVia } from './schema.ts'
-import { lulusUndoNameOf } from './words.ts'
 
 /**
  * The open gelombang a Lulus student joins, or undefined to wait for the next one: the final document's day counts (the
@@ -22,35 +20,24 @@ export async function joinableRound(tx: DbOrTx, finalReceivedOn: string) {
 }
 
 /**
- * The entry becomes Lulus on `on` (the day Luluskan was pressed, or the upload day when already lunas; never back-dated)
- * and gets its wisuda record, joining the open gelombang its final document's day allows (joinableRound). A Training entry (its
- * laporan came that day) leaves Training with this step, which ends its magang, so that end begins Lulus. `via` is the step that made it
- * Lulus, kept on the record so each Urungkan undoes only its own step. The caller holds the rounds lock and
- * then the entry's row, and has checked that the entry may become Lulus.
+ * The entry becomes Lulus on `on` (the day Luluskan was pressed; never back-dated) and gets its wisuda record, joining the
+ * open gelombang its final document's day allows (joinableRound). The caller holds the rounds lock and then the entry's
+ * row, and has checked that the entry may become Lulus.
  */
-export async function becomeLulus(tx: DbOrTx, profileId: string, on: string, finalReceivedOn: string, via: LulusVia, actor: Actor): Promise<{ roundName: string | null }> {
+export async function becomeLulus(tx: DbOrTx, profileId: string, on: string, finalReceivedOn: string, actor: Actor): Promise<{ roundName: string | null }> {
   const was = await currentPeriod(tx, profileId)
   // `on` is the caller's today, so a fixed day a test gives isn't refused as one after the real today
   await addStep(tx, profileId, { status: 'lulus', startedOn: on, actor }, on)
   const joined = await joinableRound(tx, finalReceivedOn)
-  await tx.insert(wisudaRecords).values({ studentProfileId: profileId, lulusVia: via })
+  await tx.insert(wisudaRecords).values({ studentProfileId: profileId, lulusVia: 'luluskan' })
   // A JavaScript moment, as every wisuda moment is, so an Urungkan that puts it back from the audit row matches to the millisecond
   if (joined) await tx.insert(wisudaEntries).values({ roundId: joined.id, studentProfileId: profileId, joinedAt: new Date() })
   await recordAudit({
     actorId: actor.id, action: 'student.lulus', entityType: 'student', entityId: profileId,
-    before: { status: was.status, statusSince: was.startedOn }, after: { status: 'lulus', statusSince: on, roundId: joined?.id ?? null, via }, ip: actor.ip,
+    before: { status: was.status, statusSince: was.startedOn }, after: { status: 'lulus', statusSince: on, roundId: joined?.id ?? null, via: 'luluskan' }, ip: actor.ip,
   }, tx)
   return { roundName: joined?.name ?? null }
 }
-
-/** The Urungkan that takes back this entry's Lulus: the step that made it */
-export async function lulusUndoName(tx: DbOrTx, profileId: string): Promise<string> {
-  const [r] = await tx.select({ via: wisudaRecords.lulusVia }).from(wisudaRecords).where(eq(wisudaRecords.studentProfileId, profileId))
-  return lulusUndoNameOf(r?.via)
-}
-
-const useUndoLaporan = () => new AppError(409, 'USE_URUNGKAN_LAPORAN', 'Lulus ini tercatat bersama unggah laporan akhir. Pakai Urungkan unggah laporan.')
-const useUndoLulus = () => new AppError(409, 'USE_URUNGKAN_LULUS', 'Urungkan lulus dulu, lalu urungkan laporannya.')
 
 type UndoRecord = { feePaidAt: Date | null } | undefined
 
@@ -80,17 +67,16 @@ async function lulusUndoRefusal(tx: DbOrTx, profileId: string, alumniStatus: str
 }
 
 /**
- * Takes back the Lulus `step` made, the other half of becomeLulus: the Lulus period goes with the wisuda record and its
+ * Takes back a Lulus, the other half of becomeLulus: the Lulus period goes with the wisuda record and its
  * entry in the open gelombang (only the latest step is undone) when nothing depends on them, and the
  * period before it is current again. The caller holds the rounds lock and then the entry's row, as for becomeLulus, and
  * keeps `wisudaRecordId` in the `before` of its audit row: the audit rows of the wisuda steps are about that record, and
  * once it is gone only this says whose they are (audit/wisuda-records.ts).
  */
-export async function removeLulus(tx: DbOrTx, profileId: string, alumniStatus: string | null, step: LulusVia, actor: Actor) {
+export async function removeLulus(tx: DbOrTx, profileId: string, alumniStatus: string | null, actor: Actor) {
   // Locked, as every wisuda action locks it
-  const [record] = await tx.select({ id: wisudaRecords.id, lulusVia: wisudaRecords.lulusVia, feePaidAt: wisudaRecords.feePaidAt })
+  const [record] = await tx.select({ id: wisudaRecords.id, feePaidAt: wisudaRecords.feePaidAt })
     .from(wisudaRecords).where(eq(wisudaRecords.studentProfileId, profileId)).for('update')
-  if (record && record.lulusVia !== step) throw step === 'unggah' ? useUndoLulus() : useUndoLaporan()
   const refused = await lulusUndoRefusal(tx, profileId, alumniStatus, record)
   if (refused) throw refused
   // Only an open gelombang's entry is left: one in a closed gelombang refused above (UNDO_ATTENDED)

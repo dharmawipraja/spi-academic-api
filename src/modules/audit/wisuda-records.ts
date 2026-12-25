@@ -7,7 +7,8 @@ const removedId = sql<string>`${auditLogs.before}->>'wisudaRecordId'`
 
 /**
  * The program entry behind each wisuda record, asked by entry or by record. The audit rows of the wisuda steps are about the
- * record, which Urungkan lulus deletes: a deleted one is found by the undo's own audit row, which names it (removeLulus).
+ * record, which Urungkan lulus deletes: a deleted one is found by the undo's own audit row, which names it (removeLulus). A
+ * Lulus the upload made, before 2026-11-28, was taken back by Urungkan unggah laporan, so an old row of that can name one.
  */
 export async function wisudaRecordEntries(by: { profileIds: string[] } | { recordIds: string[] }): Promise<{ id: string; profileId: string }[]> {
   if (!('profileIds' in by ? by.profileIds : by.recordIds).length) return []

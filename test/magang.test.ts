@@ -15,8 +15,7 @@ import { magangStateSql } from '../src/modules/magang/state.ts'
 import { addStep } from '../src/modules/students/periods.ts'
 import { currentPeriods, studentProfiles } from '../src/modules/students/schema.ts'
 import { STUDENT_COLUMNS } from '../src/modules/students/import.ts'
-import { wisudaRecords } from '../src/modules/graduation/schema.ts'
-import { aspects, call, cookieFor, createUser, graduateWithNilai, lanjutBody, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makePartner, makeStudent, makeTerm, ownerDb, sheetFile, studentView, upload } from './helpers.ts'
+import { aspects, call, cookieFor, createUser, lanjutBody, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makePartner, makeStudent, makeTerm, ownerDb, sheetFile, studentView, upload } from './helpers.ts'
 import { firstRow } from '../src/lib/rows.ts'
 import { defined } from '../src/lib/test-support.ts'
 
@@ -701,6 +700,9 @@ test('Urungkan kembali under a switched-off dosen asks for a replacement and reo
   const sari = (await profile(s.profileId)).supervisorId!
   const own = (await profile(fine.profileId)).supervisorId!
   await back([s.profileId, fine.profileId], '2026-10-20')
+  // Each pembimbing's own nilai row, emptied again: it goes with a pembimbing who is replaced and stays with one who isn't
+  const [m, fineMagang] = [firstRow(await magangIds(s.profileId)), firstRow(await magangIds(fine.profileId))]
+  await q(sql`insert into exam_grades (exam, magang_id, role) values ('ujian_laporan', ${m}, 'pembimbing'), ('ujian_laporan', ${fineMagang}, 'pembimbing')`)
   await db.update(users).set({ isActive: false }).where(eq(users.id, sari))
   // Without a replacement: skipped, naming the dosen
   expect(await (await undo([s.profileId], 'kembali')).json()).toEqual({ changed: 0, changedIds: [], skipped: [skip(s, '26FBS1001', 'PEMBIMBING_TIDAK_AKTIF', 'Dosen pembimbingnya, Bu Sari, sudah tidak aktif. Pilih dosen pembimbing pengganti, lalu urungkan lagi.')] })
@@ -712,6 +714,7 @@ test('Urungkan kembali under a switched-off dosen asks for a replacement and reo
   expect(await (await undo([s.profileId, fine.profileId], 'kembali', budi.id)).json()).toEqual({ changed: 2, changedIds: [s.profileId, fine.profileId].sort(), skipped: [] })
   expect(await magangOf(s.profileId)).toMatchObject([{ ended_on: null, ended_as: null, supervisor_id: budi.id }])
   expect(await magangOf(fine.profileId)).toMatchObject([{ ended_as: null, supervisor_id: own }])
+  expect([await graders(m), await graders(fineMagang)]).toEqual([[], [{ role: 'pembimbing', dosen_id: null, score: null }]])
   expect(await profile(s.profileId)).toMatchObject({ status: 'training', statusSince: '2026-09-01', supervisorId: budi.id })
   // The audit row keeps both dosen
   const log = (await undone()).find((l) => l.entityId === s.profileId)!
@@ -1133,18 +1136,10 @@ test('Perbaiki is refused once the student is Lulus', async () => {
   for (const res of [await fix(first, { startedOn: '2026-07-02' }), await fixMagang(m, { endedOn: '2026-10-19' })]) expect([res.status, (await res.json()).error]).toEqual([409, locked])
   expect(await magangOf(lulus.profileId)).toMatchObject([{ started_on: '2026-07-01', ended_on: '2026-10-20' }])
   expect(await fixed()).toEqual([])
-  // A Lulus the upload made before 2026-11-28 (lulus_via 'unggah') is undone with Urungkan unggah laporan, and the refusal names that one
-  const uploaded = await makeStudent({ nim: '25FBS1002', ...fbs, status: 'training', statusSince: '2026-08-01', ojtPartnerId: hotel.id, supervisorId: dosen.id, totalFee: 20_000_000, outstandingBalance: 0 })
-  const body = new FormData()
-  body.set('studentProfileId', uploaded.profileId)
-  body.set('file', new File([new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x37])], 'laporan.pdf'))
-  expect((await app.request('/api/magang/laporan', { method: 'POST', headers: { Origin: 'http://localhost:5173', Cookie: await cookieFor(app) }, body })).status).toBe(200)
-  await graduateWithNilai(app, uploaded.profileId)
-  await db.update(wisudaRecords).set({ lulusVia: 'unggah' }).where(eq(wisudaRecords.studentProfileId, uploaded.profileId))
-  const res = await fix(defined((await placeIds(uploaded.profileId))[0]), { startedOn: '2026-08-02' })
-  expect([res.status, (await res.json()).error]).toEqual([409, { code: 'MAGANG_LOCKED', message: 'Mahasiswa ini sudah Lulus, jadi magangnya tidak diubah lagi. Urungkan unggah laporan dulu bila magangnya perlu diperbaiki.' }])
-  // So does the status form's refusal
-  expect((await (await patch(uploaded.profileId, { status: 'cuti', statusReason: 'Sakit' })).json()).error).toEqual({ code: 'STATUS_LOCKED', message: 'Status mahasiswa yang sudah Lulus tidak bisa diubah. Bila Lulus-nya keliru, pakai Urungkan unggah laporan dulu.' })
+  // The status form names the same Urungkan, for a new status and for the Sejak alone
+  for (const change of [{ status: 'cuti', statusReason: 'Sakit' }, { statusSince: '2026-10-19' }]) {
+    expect((await (await patch(lulus.profileId, change)).json()).error).toEqual({ code: 'STATUS_LOCKED', message: 'Status mahasiswa yang sudah Lulus tidak bisa diubah. Bila Lulus-nya keliru, pakai Urungkan lulus dulu.' })
+  }
 })
 
 // One owner per date: Training's day is the magang's Mulai, so it is fixed there, and moves the period with it

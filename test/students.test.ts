@@ -450,7 +450,7 @@ test('Lulus is never set or changed by hand', async () => {
   const s = await makeStudent({ nim: '25FBS1001', jurusan: 'FBS', level: 'd1', status: 'lulus' })
   const res = await patch(cookie, s.profileId, { status: 'training' })
   expect(res.status).toBe(409)
-  // It names the Urungkan that takes the Lulus back: Urungkan lulus for one made by Luluskan (or, as here, by no upload)
+  // It names the Urungkan that takes the Lulus back
   expect((await res.json()).error).toEqual({ code: 'STATUS_LOCKED', message: 'Status mahasiswa yang sudah Lulus tidak bisa diubah. Bila Lulus-nya keliru, pakai Urungkan lulus dulu.' })
   expect((await patch(cookie, s.profileId, { name: 'Nama Baru' })).status).toBe(200) // everything else still edits
 })

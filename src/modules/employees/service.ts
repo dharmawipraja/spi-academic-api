@@ -17,7 +17,7 @@ import { emailTemporaryPassword, noticeOldAddress } from '../users/account-email
 import type { EmailStatus, OldAddressNotice } from '../users/account-email.ts'
 import { normalizeEmail } from '../auth/identifier.ts'
 import { userRoles, users } from '../auth/schema.ts'
-import { endTemporaryPassword, insertAccount, oldAddressNotice, updateUser } from '../users/service.ts'
+import { emailMoved, insertAccount, updateUser } from '../users/service.ts'
 import { courses } from '../courses/schema.ts'
 import { employeeCourses, employeeProfiles } from './schema.ts'
 
@@ -173,10 +173,10 @@ export async function updateEmployee(
       }
       const before = Object.fromEntries(keys.map((k) => [k, current[k]]))
       const after = Object.fromEntries(keys.map((k) => [k, wanted[k]]))
-      // A temporary password not yet used went to the old address (SAK-72)
       if (keys.includes('email')) {
-        if (await endTemporaryPassword(tx, userId)) Object.assign(after, { temporaryPasswordEnded: true })
-        notice = await oldAddressNotice(tx, userId, current.email)
+        const moved = await emailMoved(tx, userId, current.email)
+        Object.assign(after, moved.audit)
+        notice = moved.notice
       }
       await recordAudit({ actorId: actor.id, action: 'employee.updated', entityType: 'employee', entityId: userId, before, after, ip: actor.ip }, tx)
       return (await load(userId, tx))!

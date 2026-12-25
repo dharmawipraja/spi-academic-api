@@ -151,8 +151,7 @@ export const StudentSummary = z.object({
   // Status alumni, set by hand; null until a Lulus student has one
   alumni: z.object({ status: z.enum(alumniStatusEnum.enumValues), since: IsoDay.nullable(), workplace: z.string().nullable() }).nullable(),
   // Where the student is in wisuda (wisuda_status); null before Lulus. roundName: the open gelombang the student is in,
-  // else the latest closed one they were in. lulusVia: the step that made the entry Lulus, so the page offers its own
-  // Urungkan (Urungkan unggah laporan or Urungkan lulus).
+  // else the latest closed one they were in. lulusVia: for web v1.6.10 only (graduation/schema.ts lulusViaEnum).
   graduation: z.object({
     // The wisuda record's id: what the wisuda actions (POST /api/graduation-candidates/actions) take
     recordId: z.string(),

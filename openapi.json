@@ -17856,7 +17856,7 @@
         },
         "responses": {
           "204": {
-            "description": "Urungkan unggah laporan, selama unggahan itu langkah terakhirnya: laporannya dibuang ke tempat sampah Drive, Lulus dan data wisuda yang dibuatnya dihapus, dan magang yang diakhirinya berjalan lagi (kembali Magang sejak Mulai), di bawah supervisorId bila dosen pembimbingnya sudah tidak aktif"
+            "description": "Urungkan unggah laporan, selama unggahan itu langkah terakhirnya: laporannya dibuang ke tempat sampah Drive, dan magang yang diakhirinya berjalan lagi (kembali Magang sejak Mulai), di bawah supervisorId bila dosen pembimbingnya sudah tidak aktif"
           },
           "400": {
             "description": "Dosen pembimbing pengganti bukan dosen aktif (NOT_A_LECTURER)",
@@ -17899,7 +17899,7 @@
             }
           },
           "409": {
-            "description": "Tidak bisa diurungkan, dengan satu penyebab: UNDO_ATTENDED, UNDO_LATER_PROGRAM, UNDO_ALUMNI, UNDO_FEE_PAID, UNDO_TIDAK_IKUT, UNDO_NOMOR_SERTIFIKAT; Lulus ini dari Luluskan (USE_URUNGKAN_LULUS); langkah terakhirnya lain (LANGKAH_BERUBAH); dosen pembimbingnya tidak aktif dan tidak ada pengganti (PEMBIMBING_TIDAK_AKTIF) atau penggantinya sudah menjadi penguji ujian laporan magangnya (DOSEN_SAMA); nilai ujian laporan magangnya sudah diisi (NILAI_ADA); atau data lain mahasiswa itu sedang aktif (ANOTHER_PROFILE_ACTIVE)",
+            "description": "Tidak bisa diurungkan, dengan satu penyebab: sudah Lulus, jadi Urungkan lulus dulu (USE_URUNGKAN_LULUS); langkah terakhirnya lain (LANGKAH_BERUBAH); dosen pembimbingnya tidak aktif dan tidak ada pengganti (PEMBIMBING_TIDAK_AKTIF) atau penggantinya sudah menjadi penguji ujian laporan magangnya (DOSEN_SAMA); atau nilai ujian laporan magangnya sudah diisi (NILAI_ADA)",
             "content": {
               "application/json": {
                 "schema": {
@@ -17943,7 +17943,7 @@
         },
         "responses": {
           "200": {
-            "description": "Urungkan lulus: Lulus dan data wisudanya dihapus; laporan dan nilainya tetap, jadi mahasiswa kembali ke daftar Laporan diterima. Yang tidak bisa diurungkan dilewati dan disebut di skipped, dengan satu penyebab: UNDO_ATTENDED, UNDO_LATER_PROGRAM, UNDO_ALUMNI, UNDO_FEE_PAID, UNDO_TIDAK_IKUT, UNDO_NOMOR_SERTIFIKAT; bukan Lulus (LANGKAH_BERUBAH); Lulus ini dari unggah laporan (USE_URUNGKAN_LAPORAN); atau mahasiswa tidak ditemukan (TIDAK_DITEMUKAN)",
+            "description": "Urungkan lulus: Lulus dan data wisudanya dihapus; laporan dan nilainya tetap, jadi mahasiswa kembali ke daftar Laporan diterima. Yang tidak bisa diurungkan dilewati dan disebut di skipped, dengan satu penyebab: UNDO_ATTENDED, UNDO_LATER_PROGRAM, UNDO_ALUMNI, UNDO_FEE_PAID, UNDO_TIDAK_IKUT, UNDO_NOMOR_SERTIFIKAT; bukan Lulus (LANGKAH_BERUBAH); atau mahasiswa tidak ditemukan (TIDAK_DITEMUKAN)",
             "content": {
               "application/json": {
                 "schema": {

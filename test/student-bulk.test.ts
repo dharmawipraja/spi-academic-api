@@ -225,12 +225,12 @@ test('a student set to Keluar while a filtered bulk action waits for the lock is
   expect(await statusOf(leaving.profileId)).toBe('keluar')
 })
 
-test('a Lulus skip names the Urungkan of the step that made the Lulus', async () => {
+test('a Lulus skip names Urungkan lulus', async () => {
   const s = await makeStudent({ nim: '25FBS1001', jurusan: 'FBS', level: 'd1', name: 'Budi' })
-  await makeCandidate({ profileId: s.profileId, via: 'unggah' })
+  await makeCandidate({ profileId: s.profileId })
   const res = await (await post('', { target: { ids: [s.profileId] }, status: 'cuti', reason: 'Sakit' })).json()
   expect(res.skipped).toEqual([{ id: s.profileId, nim: '25FBS1001', name: 'Budi', reason: 'STATUS_LOCKED',
-    message: 'Sudah Lulus, jadi statusnya tidak diubah lewat Ubah status. Bila Lulus-nya keliru, pakai Urungkan unggah laporan di halaman mahasiswa.' }])
+    message: 'Sudah Lulus, jadi statusnya tidak diubah lewat Ubah status. Bila Lulus-nya keliru, pakai Urungkan lulus di halaman mahasiswa.' }])
 })
 
 test('a bulk change leaves the payment figures and their Diperbarui date alone', async () => {

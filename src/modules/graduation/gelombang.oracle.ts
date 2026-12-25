@@ -10,7 +10,7 @@ await updateRoundIn(tx, id, { registrationClosesOn: '2026-07-01' }, actor) // â†
 ```
 
 Why does a D3 whose laporan came in on 1 March still wait when a gelombang opens until 2 March? Its final document is the
-tugas akhir, which came in on 1 July. A D3 made Lulus before the tugas akhir rule has none, and goes by its laporan.
+tugas akhir, which came in on 1 July. A D3 Lulus with none, which Luluskan never makes, goes by its laporan.
 
 Three parts decide it. Waiting: a Lulus student with a wisuda record, not Batal wisuda, never Hadir, and in no open
 gelombang; Tidak hadir and Tidak ikut in a closed one wait again. The final day: the laporan's, a D3's tugas akhir's
@@ -78,7 +78,7 @@ const day = fc.integer({ min: 0, max: DAYS.length - 1 })
 const often = <T>(value: T, rest: fc.Arbitrary<T>, weight = 3) => fc.oneof({ weight, arbitrary: fc.constant(value) }, { weight: 1, arbitrary: rest })
 const student = fc.record({
   d3: fc.boolean(), lulus: often(true, fc.constant(false), 5), laporan: day,
-  // A D3's tugas akhir day: index 0 none (made Lulus before the tugas akhir rule), else DAYS[i - 1]
+  // A D3's tugas akhir day: index 0 none (a row Luluskan never makes), else DAYS[i - 1]
   ta: fc.integer({ min: 0, max: DAYS.length }),
   past: often(0, fc.integer({ min: 1, max: PASTS.length - 1 })),
 })

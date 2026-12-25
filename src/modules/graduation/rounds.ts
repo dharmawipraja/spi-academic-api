@@ -81,8 +81,9 @@ const mapPgError = async (err: unknown, name?: string): Promise<unknown> => {
 // Lulus can't slip past a round being opened (and wait for the whole round) or land in one being closed
 export const lockRounds = (tx: DbOrTx) => tx.execute(sql`select pg_advisory_xact_lock(hashtext('graduation_rounds'))`)
 
-// The day a Lulus joins a gelombang by: its final document's (latest_magang), or its laporan's for a D3 made Lulus before
-// the tugas akhir rule, which has none, so one old row never blocks the gelombang for everyone (src/db/invariants.ts names it)
+// The day a Lulus joins a gelombang by: its final document's (latest_magang). A D3 Lulus with no tugas akhir, which
+// Luluskan never makes, goes by its laporan's, so one bad row never blocks the gelombang for everyone (src/db/invariants.ts
+// names it)
 export const joinDaySql = sql<string | null>`coalesce(${latestMagang.finalReceivedOn}, ${latestMagang.laporanReceivedOn})`
 
 export const currentRound = async (tx: DbOrTx = db): Promise<Round | undefined> =>

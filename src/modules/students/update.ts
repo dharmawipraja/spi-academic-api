@@ -12,16 +12,14 @@ import { normalizeEmail } from '../auth/identifier.ts'
 import { revokeUserSessions } from '../auth/sessions.ts'
 import { userRoles, users } from '../auth/schema.ts'
 import { cohorts } from '../cohorts/schema.ts'
-import { lulusUndoNameOf } from '../graduation/words.ts'
 import { jurusan } from '../jurusan/schema.ts'
 import { enrollments } from '../offerings/schema.ts'
 import { lockActiveTerm, noActiveTerm } from '../terms/service.ts'
 import { KasirLookup, lookupKasir } from '../kasir/service.ts'
-import { endTemporaryPassword, oldAddressNotice } from '../users/service.ts'
+import { emailMoved } from '../users/service.ts'
 import { noticeOldAddress } from '../users/account-email.ts'
 import type { OldAddressNotice } from '../users/account-email.ts'
 import { tugasAkhir } from '../magang/schema.ts'
-import { lulusUndoName } from '../graduation/join.ts'
 import { deleteEmptyGraders, hasGradeParts } from '../magang/grades.ts'
 import { addStep, currentPeriod, fixPeriod, periodDate } from './periods.ts'
 import type { StatusRefusal } from './periods.ts'
@@ -40,9 +38,9 @@ import type { ProgramKey, StudentFields } from './service.ts'
 // Ubah data mahasiswa: one save of the student page, with the rules each field it changes must meet
 
 // `undo` names the Urungkan that takes back a Lulus: the step that made it
-const statusLocked = (status: StudentStatus, undo: string) => new AppError(409, 'STATUS_LOCKED', status === 'naik_program'
+const statusLocked = (status: StudentStatus) => new AppError(409, 'STATUS_LOCKED', status === 'naik_program'
   ? 'Status Naik program tidak bisa diubah: mahasiswa ini sudah lanjut ke program berikutnya. Bila lanjut programnya keliru, pakai Urungkan lanjut program di data programnya yang baru.'
-  : `Status mahasiswa yang sudah Lulus tidak bisa diubah. Bila Lulus-nya keliru, pakai ${undo} dulu.`)
+  : 'Status mahasiswa yang sudah Lulus tidak bisa diubah. Bila Lulus-nya keliru, pakai Urungkan lulus dulu.')
 // An account that also holds an employee role signs in as staff: its email, like its password, is Admin Sistem's (Pengguna)
 const emailAdminOnly = () => new AppError(403, 'EMAIL_ADMIN_ONLY', 'Akun ini juga akun pegawai. Emailnya diubah Admin Sistem di Pengguna.')
 const programHasClasses = () => new AppError(409, 'PROGRAM_HAS_CLASSES', 'Program dan jurusan tidak bisa diubah setelah kelas kuliah mahasiswa ini punya nilai, absensi, kelas yang ditambahkan sendiri atau semester yang sudah ditutup. Untuk program berikutnya, gunakan Lanjut program.')
@@ -53,7 +51,7 @@ const nimLocked = (kasir: z.infer<typeof KasirLookup> | undefined) => new AppErr
 const useKembaliMagang = () => new AppError(400, 'USE_KEMBALI_MAGANG', 'Mahasiswa yang kembali dari tempat magang dicatat dengan Kembali dari tempat magang, di halaman Magang atau bagian Magang mahasiswa.')
 // The form's words for each refusal of Ubah status (statusRefusal); bulk Ubah status has its own for a list (SKIP_WORDS)
 const statusRefused: Record<StatusRefusal, (r: Target) => AppError> = {
-  STATUS_LOCKED: (r) => statusLocked(r.status, lulusUndoNameOf(r.lulusVia)),
+  STATUS_LOCKED: (r) => statusLocked(r.status),
   SEDANG_MAGANG: () => useKembaliMagang(),
   ANOTHER_PROFILE_ACTIVE: () => anotherActive(),
   BEFORE_MAGANG_START: (r) => beforePlaceStart({ name: r.placeName ?? '', startedOn: r.placeSince! }, 'sekarang'),
@@ -182,7 +180,7 @@ async function assertStatusChange(tx: DbOrTx, id: string, keys: Keys, status: St
   if (keys.includes('status')) {
     const refused = await statusRefusalOf(tx, id, status, statusSince!)
     if (refused) throw statusRefused[refused.rule](refused.row)
-  } else if (isFinal(cur.status) && keys.includes('statusSince')) throw statusLocked(cur.status, await lulusUndoName(tx, id))
+  } else if (isFinal(cur.status) && keys.includes('statusSince')) throw statusLocked(cur.status)
   if (keys.includes('status') && status === 'training') throw useMulaiMagang()
 }
 
@@ -292,19 +290,17 @@ async function writeStatus(tx: DbOrTx, id: string, keys: Keys, next: StudentFiel
   }
 }
 
-/** The data diri kept on the user: a new email also ends a temporary password and is told to the old address */
+/** The data diri kept on the user, and what a new email brings with it (emailMoved) */
 async function writeUser(tx: DbOrTx, userId: string, keys: Keys, next: StudentFields, oldEmail: string | null) {
   const userKeys = keys.filter((k): k is (typeof USER_KEYS)[number] => (USER_KEYS as readonly string[]).includes(k))
   if (userKeys.length) await tx.update(users).set({ ...Object.fromEntries(userKeys.map((k) => [k, next[k]])), updatedAt: new Date() }).where(eq(users.id, userId))
-  const passwordEnded = keys.includes('email') && (await endTemporaryPassword(tx, userId))
-  const notice = keys.includes('email') ? await oldAddressNotice(tx, userId, oldEmail) : null
-  return { passwordEnded, notice }
+  return keys.includes('email') ? emailMoved(tx, userId, oldEmail) : { audit: {}, notice: null }
 }
 
 /** The audit row's after: the new values, and what followed from them */
-function auditAfter(keys: Keys, next: StudentFields, followed: { classesDropped: number; moved?: { left: number; joined: number; scoresMoved: ScoreMove[] }; stopsMagang: boolean; passwordEnded: boolean }) {
-  const { classesDropped, moved, stopsMagang, passwordEnded } = followed
-  return { ...Object.fromEntries(keys.map((k) => [k, next[k]])), ...(classesDropped && { classesDropped }), ...(moved && (moved.left || moved.joined) ? { classesLeft: moved.left, classesJoined: moved.joined, ...(moved.scoresMoved.length && { scoresMoved: moved.scoresMoved }) } : {}), ...(stopsMagang && { magang: 'berhenti' }), ...(passwordEnded && { temporaryPasswordEnded: true }) }
+function auditAfter(keys: Keys, next: StudentFields, followed: { classesDropped: number; moved?: { left: number; joined: number; scoresMoved: ScoreMove[] }; stopsMagang: boolean; email: Awaited<ReturnType<typeof emailMoved>>['audit'] }) {
+  const { classesDropped, moved, stopsMagang, email } = followed
+  return { ...Object.fromEntries(keys.map((k) => [k, next[k]])), ...(classesDropped && { classesDropped }), ...(moved && (moved.left || moved.joined) ? { classesLeft: moved.left, classesJoined: moved.joined, ...(moved.scoresMoved.length && { scoresMoved: moved.scoresMoved }) } : {}), ...(stopsMagang && { magang: 'berhenti' }), ...email }
 }
 
 /**
@@ -388,7 +384,7 @@ export async function updateStudent(id: string, { version, fromCohortId, ...patc
       if (written.notice) notice = written.notice
 
       const before = Object.fromEntries(keys.map((k) => [k, current[k]]))
-      const after = auditAfter(keys, next, { classesDropped, moved, stopsMagang, passwordEnded: written.passwordEnded })
+      const after = auditAfter(keys, next, { classesDropped, moved, stopsMagang, email: written.audit })
       await recordAudit({ actorId: actor.id, action: 'student.updated', entityType: 'student', entityId: id, before, after, ip: actor.ip }, tx)
       return (await load(id, tx))!
     })

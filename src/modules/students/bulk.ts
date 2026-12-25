@@ -11,8 +11,7 @@ import { recordAudits } from '../audit/service.ts'
 import { users } from '../auth/schema.ts'
 import { revokeUserSessions } from '../auth/sessions.ts'
 import { jurusan } from '../jurusan/schema.ts'
-import { wisudaRecords } from '../graduation/schema.ts'
-import { lulusUndoNameOf, wisudaStatus } from '../graduation/words.ts'
+import { wisudaStatus } from '../graduation/words.ts'
 import { latestMagang } from '../magang/schema.ts'
 import { partners } from '../partners/schema.ts'
 import { StudentFilter, studentWhere } from './filter.ts'
@@ -79,8 +78,6 @@ const selectTargets = (tx: DbOrTx, wisuda: boolean) => {
       magangEndedOn: latestMagang.endedOn,
       magangEndedAs: latestMagang.endedAs,
       laporanIn: sql<boolean>`${latestMagang.laporanDriveId} is not null`,
-      // The step that made a Lulus entry Lulus: the Urungkan that takes it back
-      lulusVia: wisudaRecords.lulusVia,
       alumniStatus: studentProfiles.alumniStatus,
       alumniSince: studentProfiles.alumniSince,
       workplace: studentProfiles.workplace,
@@ -93,7 +90,6 @@ const selectTargets = (tx: DbOrTx, wisuda: boolean) => {
     .innerJoin(users, eq(users.id, students.userId))
     .innerJoin(jurusan, eq(jurusan.id, studentProfiles.jurusanId))
     .innerJoin(currentPeriods, eq(currentPeriods.studentProfileId, studentProfiles.id))
-    .leftJoin(wisudaRecords, eq(wisudaRecords.studentProfileId, studentProfiles.id))
     .leftJoin(latestMagang, eq(latestMagang.studentProfileId, studentProfiles.id))
     .leftJoin(partners, eq(partners.id, latestMagang.partnerId))
     .$dynamic()
@@ -118,7 +114,7 @@ export type Target = Awaited<ReturnType<typeof targets>>[number]
 const SKIP_WORDS: Record<StatusRefusal, (r: Target) => string> = {
   STATUS_LOCKED: (r) => r.status === 'naik_program'
     ? 'Sudah Naik program, jadi statusnya tidak diubah di sini. Ubah status di data programnya yang baru.'
-    : `Sudah Lulus, jadi statusnya tidak diubah lewat Ubah status. Bila Lulus-nya keliru, pakai ${lulusUndoNameOf(r.lulusVia)} di halaman mahasiswa.`,
+    : 'Sudah Lulus, jadi statusnya tidak diubah lewat Ubah status. Bila Lulus-nya keliru, pakai Urungkan lulus di halaman mahasiswa.',
   SEDANG_MAGANG: () => 'Sedang magang. Catat Kembali dari tempat magang di bagian Magang, bukan lewat Ubah status.',
   ANOTHER_PROFILE_ACTIVE: () => 'Sudah punya data program lain yang In house, Magang atau Cuti. Ubah status data itu dulu.',
   BEFORE_MAGANG_START: (r) => beforePlaceStart({ name: r.placeName ?? '', startedOn: r.placeSince! }, 'sekarang').message,

@@ -1,6 +1,5 @@
 import { z } from '@hono/zod-openapi'
 import { AppError } from '../../lib/errors.ts'
-import type { LulusVia } from './schema.ts'
 
 // The wisuda words. The view that decides them, wisuda_status, is in schema.ts so drizzle-kit
 // sees it; it is re-exported here. Nothing here imports the students module, which reads these.
@@ -38,9 +37,6 @@ export const tuitionLunas = (p: { totalFee: number | null; outstandingBalance: n
 /** Lunas by Staf Akademik's tick, not kasir's figures: the lists say "dikonfirmasi keuangan" next to Lunas */
 export const lunasByTick = (p: { totalFee: number | null; hasLaterProgram?: boolean; lunasConfirmedAt?: Date | string | null }): boolean =>
   !p.hasLaterProgram && p.totalFee === null && !!p.lunasConfirmedAt
-
-/** The Urungkan that takes back a Lulus, named by the step that made it */
-export const lulusUndoNameOf = (via: LulusVia | null | undefined): string => via === 'unggah' ? 'Urungkan unggah laporan' : 'Urungkan lulus'
 
 /** "Rp 1.000.000" */
 export const rupiah = (n: number): string => `Rp ${n.toLocaleString('id-ID')}`

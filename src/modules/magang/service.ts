@@ -8,7 +8,6 @@ import { formatTanggal, witaDate } from '../../lib/time.ts'
 import type { Actor } from '../../types.ts'
 import { recordAudit } from '../audit/service.ts'
 import { userRoles, users } from '../auth/schema.ts'
-import { lulusUndoName } from '../graduation/join.ts'
 import { partners } from '../partners/schema.ts'
 import { assertPartner } from '../partners/service.ts'
 import { targets } from '../students/bulk.ts'
@@ -48,10 +47,10 @@ const backFromMagang = (r: Row, laporanIn: boolean) => skipOf(r, 'SUDAH_KEMBALI'
  * The step asked for is no longer the latest. With a magang that has no step left to undo (`nothingToUndo`), a status step
  * came after it: Naik program, Lulus, or a Cuti or Keluar since. That one is named, so staff know what to do instead.
  */
-async function staleStep(tx: DbOrTx, r: Row, nothingToUndo: boolean): Promise<Skip> {
+function staleStep(r: Row, nothingToUndo: boolean): Skip {
   const stale = (message: string) => skipOf(r, 'LANGKAH_BERUBAH', message)
   if (nothingToUndo && r.status === 'naik_program') return stale('Sudah Naik program, jadi langkah magangnya tidak diurungkan lagi. Urungkan lanjut program dulu bila langkah itu salah.')
-  if (nothingToUndo && r.status === 'lulus') return stale(`Sudah Lulus, jadi langkah magangnya tidak diurungkan lagi. ${await lulusUndoName(tx, r.id)} dulu bila Lulus-nya salah.`)
+  if (nothingToUndo && r.status === 'lulus') return stale('Sudah Lulus, jadi langkah magangnya tidak diurungkan lagi. Urungkan lulus dulu bila Lulus-nya salah.')
   if (nothingToUndo && isAway(r.status)) {
     return stale(`Statusnya ${label(r.status)}${r.statusSince ? ` sejak ${day(r.statusSince)}` : ''}, setelah langkah itu. Bila tanggal magangnya salah, ubah lewat Perbaiki di bagian Magang mahasiswa.`)
   }
@@ -78,7 +77,7 @@ type Place = { id: string; magangId: string; partnerId: string; name: string; st
  * Urungkan back to Training needs an active dosen pembimbing: null while the magang's still is one, otherwise what to tell
  * staff, naming them. assertLecturer share-locks the dosen, so switching them off waits for this or goes first.
  */
-export async function inactivePembimbing(tx: DbOrTx, supervisorId: string): Promise<string | null> {
+async function inactivePembimbing(tx: DbOrTx, supervisorId: string): Promise<string | null> {
   try {
     await assertLecturer(tx, supervisorId)
     return null
@@ -87,6 +86,24 @@ export async function inactivePembimbing(tx: DbOrTx, supervisorId: string): Prom
     const dosen = firstRow(await tx.select({ name: users.name }).from(users).where(eq(users.id, supervisorId)))
     return `Dosen pembimbingnya, ${dosen.name}, sudah tidak aktif. Pilih dosen pembimbing pengganti, lalu urungkan lagi.`
   }
+}
+
+/**
+ * Who supervises a magang about to run again (Urungkan kembali, Urungkan unggah laporan): its own dosen pembimbing while
+ * active, else the `replacement` staff picked. Nothing is written: a refusal comes back for the caller to throw or skip by.
+ */
+export async function reopenUnder(tx: DbOrTx, m: { id: string; supervisorId: string }, replacement?: string): Promise<{ code: 'PEMBIMBING_TIDAK_AKTIF' | 'DOSEN_SAMA'; refused: string } | { code: null; replacement?: string }> {
+  const inactive = await inactivePembimbing(tx, m.supervisorId)
+  if (!inactive) return { code: null }
+  if (!replacement) return { code: 'PEMBIMBING_TIDAK_AKTIF', refused: inactive }
+  const clash = await pembimbingClash(tx, m.id, replacement)
+  return clash ? { code: 'DOSEN_SAMA', refused: clash } : { code: null, replacement }
+}
+
+/** The magang runs again, under the replacement reopenUnder gave, if any: the old pembimbing's nilai row goes with them */
+export async function reopenMagang(tx: DbOrTx, magangId: string, replacement?: string): Promise<void> {
+  await tx.update(magang).set({ endedOn: null, endedAs: null, ...(replacement && { supervisorId: replacement }), updatedAt: new Date() }).where(eq(magang.id, magangId))
+  if (replacement) await clearPembimbingGrade(tx, magangId)
 }
 
 /** The places of these magang, oldest first (an imported magang's undated first place leads) */
@@ -318,7 +335,7 @@ export async function undoMagangStep(input: { ids: string[]; step: MagangUndoSte
           const latest = last ? undefined : await latestOf(tx, r.id)
           skipped.push(input.step === 'mulai' && latest?.fromImport && !latest.endedAs
             ? skipOf(r, 'MAGANG_DARI_IMPOR', 'Magang ini dari impor; perbaiki lewat Perbaiki.')
-            : await staleStep(tx, r, !!latest))
+            : staleStep(r, !!latest))
           continue
         }
         const { p, m } = last
@@ -331,16 +348,12 @@ export async function undoMagangStep(input: { ids: string[]; step: MagangUndoSte
         }
         let replacement: string | undefined
         if (last.step === 'kembali' || last.step === 'berhenti') {
-          const inactive = await inactivePembimbing(tx, m.supervisorId)
-          if (inactive) {
-            if (!input.supervisorId) {
-              skipped.push(skipOf(r, 'PEMBIMBING_TIDAK_AKTIF', inactive))
-              continue
-            }
-            const clash = await pembimbingClash(tx, m.id, input.supervisorId)
-            if (clash) { skipped.push(skipOf(r, 'DOSEN_SAMA', clash)); continue }
-            replacement = input.supervisorId
+          const under = await reopenUnder(tx, m, input.supervisorId)
+          if (under.code) {
+            skipped.push(skipOf(r, under.code, under.refused))
+            continue
           }
+          replacement = under.replacement
         }
         // Out of Keluar, back to Training: a student studies one program at a time, and may have started another since
         if (last.step === 'berhenti' && p.status === 'keluar') {
@@ -359,10 +372,7 @@ export async function undoMagangStep(input: { ids: string[]; step: MagangUndoSte
           await deleteEmptyGraders(tx, ujian)
           await tx.delete(magang).where(eq(magang.id, m.id))
         } else if (last.step === 'pindah') await tx.delete(magangPlaces).where(eq(magangPlaces.id, place.id))
-        else {
-          await tx.update(magang).set({ endedOn: null, endedAs: null, ...(replacement && { supervisorId: replacement }), updatedAt: new Date() }).where(eq(magang.id, m.id))
-          if (replacement) await clearPembimbingGrade(tx, m.id)
-        }
+        else await reopenMagang(tx, m.id, replacement)
         // A Keluar student's sessions ended with the Keluar; they sign in again, so nothing comes back
         await recordAudit({
           actorId: actor.id, action: 'magang.undone', entityType: 'student', entityId: r.id,
@@ -384,9 +394,8 @@ export async function undoMagangStep(input: { ids: string[]; step: MagangUndoSte
 
 const placeNotFound = () => new AppError(404, 'MAGANG_PLACE_NOT_FOUND', 'Tempat magang ini tidak ada lagi. Muat ulang halamannya.')
 const magangNotFound = () => new AppError(404, 'MAGANG_NOT_FOUND', 'Magang ini tidak ada lagi. Muat ulang halamannya.')
-// `undo` names the step that takes back the Lulus or Naik program
-const magangLocked = (status: StudentStatus, undo: string) =>
-  new AppError(409, 'MAGANG_LOCKED', `Mahasiswa ini sudah ${label(status)}, jadi magangnya tidak diubah lagi. ${undo} dulu bila magangnya perlu diperbaiki.`)
+const magangLocked = (status: StudentStatus) =>
+  new AppError(409, 'MAGANG_LOCKED', `Mahasiswa ini sudah ${label(status)}, jadi magangnya tidak diubah lagi. ${status === 'lulus' ? 'Urungkan lulus' : 'Urungkan lanjut program'} dulu bila magangnya perlu diperbaiki.`)
 const noEndDate = () => new AppError(400, 'NO_END_DATE', 'Magang ini masih berjalan, jadi belum ada tanggal berakhir. Bila mahasiswanya sudah kembali, catat Kembali dari tempat magang dulu.')
 const useGantiDosen = () => new AppError(400, 'USE_GANTI_DOSEN', 'Magang ini masih berjalan. Ganti dosen pembimbingnya lewat Ganti dosen pembimbing.')
 const placeDateOrder = (after: string | null | undefined, before: string | null | undefined) => new AppError(400, 'PLACE_DATE_ORDER',
@@ -406,7 +415,7 @@ async function lockMagang(tx: DbOrTx, magangId: string) {
   if (!owner) return undefined
   await tx.select({ id: studentProfiles.id }).from(studentProfiles).where(eq(studentProfiles.id, owner.profileId)).for('no key update')
   const { status } = await currentPeriod(tx, owner.profileId)
-  if (isFinal(status)) throw magangLocked(status, status === 'lulus' ? await lulusUndoName(tx, owner.profileId) : 'Urungkan lanjut program')
+  if (isFinal(status)) throw magangLocked(status)
   const [m] = await tx.select().from(magang).where(eq(magang.id, magangId))
   return m && { m, places: await placesOf(tx, [m.id]) }
 }

@@ -206,8 +206,9 @@ export async function updateUser(
       const row = firstRow(await tx.update(users).set({ ...after, updatedAt: new Date() }).where(eq(users.id, id)).returning())
       if (patch.isActive === false) await revokeUserSessions(id, {}, tx)
       if (email !== undefined && email !== current.email) {
-        if (await endTemporaryPassword(tx, id)) Object.assign(after, { temporaryPasswordEnded: true })
-        notice = await oldAddressNotice(tx, id, current.email)
+        const moved = await emailMoved(tx, id, current.email)
+        Object.assign(after, moved.audit)
+        notice = moved.notice
       }
       await recordAudit({ actorId: actor.id, action: 'user.updated', entityType: 'user', entityId: id, before, after, ip: actor.ip }, tx)
       return firstRow(await summaries([row], tx))
@@ -273,7 +274,7 @@ export async function resetUserPassword(id: string, actor: Actor): Promise<{ tem
  * a password sent to a wrong address stops working once the address is corrected (SAK-72). The account goes back to
  * Belum aktif and gets a new one at the new address. A password the user chose stays. True when one was ended.
  */
-export async function endTemporaryPassword(tx: DbOrTx, userId: string): Promise<boolean> {
+async function endTemporaryPassword(tx: DbOrTx, userId: string): Promise<boolean> {
   const ended = await tx.update(users).set({ passwordHash: UNUSABLE_PASSWORD_HASH, updatedAt: new Date() })
     .where(and(eq(users.id, userId), eq(users.mustChangePassword, true), ne(users.passwordHash, UNUSABLE_PASSWORD_HASH))).returning({ id: users.id })
   if (ended.length) await revokeUserSessions(userId, {}, tx)
@@ -283,10 +284,20 @@ export async function endTemporaryPassword(tx: DbOrTx, userId: string): Promise<
 /**
  * The notice for the old address when an account whose password its owner chose gets a new email (SAK-71): a new
  * password sent there would take the account over. Null for an account with no password of its own, whose temporary
- * one endTemporaryPassword ends instead. Called after the email is saved, inside its transaction; sent after the commit.
+ * one endTemporaryPassword ends instead.
  */
-export async function oldAddressNotice(tx: DbOrTx, userId: string, oldEmail: string | null): Promise<OldAddressNotice | null> {
+async function oldAddressNotice(tx: DbOrTx, userId: string, oldEmail: string | null): Promise<OldAddressNotice | null> {
   if (!oldEmail) return null
   const [u] = await tx.select({ name: users.name, hash: users.passwordHash, mustChange: users.mustChangePassword }).from(users).where(eq(users.id, userId))
   return u && u.hash !== UNUSABLE_PASSWORD_HASH && !u.mustChange ? { userId, name: u.name, oldEmail, changedAt: new Date() } : null
+}
+
+/**
+ * What a new email brings with it, the same from every page that changes one (Pengguna, Pegawai, Mahasiswa, Data diri).
+ * Called after the email is saved, inside its transaction. `audit` goes in the change's audit row (after); the caller
+ * sends `notice` (noticeOldAddress) once the change committed.
+ */
+export async function emailMoved(tx: DbOrTx, userId: string, oldEmail: string | null): Promise<{ audit: { temporaryPasswordEnded?: true }; notice: OldAddressNotice | null }> {
+  const ended = await endTemporaryPassword(tx, userId)
+  return { audit: ended ? { temporaryPasswordEnded: true } : {}, notice: await oldAddressNotice(tx, userId, oldEmail) }
 }

@@ -42,17 +42,17 @@ export const RULES: Rule[] = [
   { name: 'a No Sertifikat on an entry that is not Lulus', broken: sql`
     select s.nim, p.certificate_number, cp.status from student_profiles p join current_periods cp on cp.student_profile_id = p.id
     join students s on s.id = p.student_id where p.certificate_number is not null and cp.status <> 'lulus'` },
-  // Lulus = a complete magang + lunas: lunas is checked against kasir by the upload and Luluskan at
-  // that moment; kasir's copy changes later, so only the laporan can be checked again here
+  // Lulus = a complete magang + lunas: lunas is checked against kasir by Luluskan at that
+  // moment; kasir's copy changes later, so only the laporan can be checked again here
   { name: 'Lulus whose latest magang has no laporan akhir', broken: sql`
     select cp.student_profile_id from current_periods cp left join latest_magang lm on lm.student_profile_id = cp.student_profile_id
     where cp.status = 'lulus' and lm.laporan_drive_id is null` },
   // Lulus also needs its nilai ujian laporan magang passed (owner, 2026-11-28; the average of its three dosen since
-  // 2026-12-05), checked by Luluskan. A Lulus the upload made before then (lulus_via 'unggah') had no nilai, so it is left out.
+  // 2026-12-05), checked by Luluskan
   { name: 'Lulus through Luluskan whose latest magang lacks a passed nilai ujian laporan magang', broken: sql`
     select cp.student_profile_id from current_periods cp join wisuda_records r on r.student_profile_id = cp.student_profile_id
     left join latest_magang lm on lm.student_profile_id = cp.student_profile_id
-    where cp.status = 'lulus' and r.lulus_via <> 'unggah' and coalesce(${examAverageSql('ujian_laporan', sql`lm.magang_id`)}, 0) <= 0` },
+    where cp.status = 'lulus' and coalesce(${examAverageSql('ujian_laporan', sql`lm.magang_id`)}, 0) <= 0` },
   // ...and a passed final in every mata kuliah the entry or an earlier one in its chain took:
   // nilai are locked once Lulus, so none changes under it. A later entry's classes (D2 after D1 Lulus) never count, nor a
   // semester not started yet (it takes no nilai; Lulus drops those rows). A passed nilai sebelum sistem covers an attempt
@@ -60,12 +60,12 @@ export const RULES: Rule[] = [
   { name: 'Lulus through Luluskan with a mata kuliah whose latest nilai is missing or 0', broken: sql`
     select root as student_profile_id, code from (${courseGapsSql(sql`
       select cp.student_profile_id from current_periods cp join wisuda_records r on r.student_profile_id = cp.student_profile_id
-      where cp.status = 'lulus' and r.lulus_via <> 'unggah'`)}) x` },
+      where cp.status = 'lulus'`)}) x` },
   // ...and on a program with a tugas akhir (D3), a passed nilai tugas akhir (SPI 2026-12-01; three dosen 2026-12-05)
   { name: 'Lulus through Luluskan on a D3 entry without a passed nilai tugas akhir', broken: sql`
     select cp.student_profile_id from current_periods cp join wisuda_records r on r.student_profile_id = cp.student_profile_id
     join student_profiles p on p.id = cp.student_profile_id left join tugas_akhir ta on ta.student_profile_id = p.id
-    where cp.status = 'lulus' and r.lulus_via <> 'unggah' and p.level in (${TUGAS_AKHIR_LEVELS}) and coalesce(${examAverageSql('tugas_akhir', sql`ta.id`)}, 0) <= 0` },
+    where cp.status = 'lulus' and p.level in (${TUGAS_AKHIR_LEVELS}) and coalesce(${examAverageSql('tugas_akhir', sql`ta.id`)}, 0) <= 0` },
   // A grader's parts need the laporan (which needs Kembali, magang_laporan_kembali) or the tugas akhir document
   { name: 'nilai ujian laporan magang parts on a magang without its laporan akhir', broken: sql`
     select eg.id from exam_grades eg join magang m on m.id = eg.magang_id where m.laporan_drive_id is null and ${ANY_PART}` },

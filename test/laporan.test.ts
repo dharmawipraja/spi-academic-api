@@ -11,7 +11,7 @@ import { wisudaRecords } from '../src/modules/graduation/schema.ts'
 import { wisudaStatus } from '../src/modules/graduation/words.ts'
 import { kasirSyncedAt, syncKasir } from '../src/modules/kasir/service.ts'
 import { examAverageSql } from '../src/modules/magang/exam-sql.ts'
-import { luluskan, undoLaporan, uploadLaporan } from '../src/modules/magang/laporan.ts'
+import { luluskan, uploadLaporan } from '../src/modules/magang/laporan.ts'
 import { courseGaps } from '../src/modules/offerings/nilai-math.ts'
 import { enrollments } from '../src/modules/offerings/schema.ts'
 import { examGrades, magang, magangPlaces, tugasAkhir } from '../src/modules/magang/schema.ts'
@@ -56,12 +56,6 @@ const lulusNow = async (profileId: string) => {
   await passNilai(profileId)
   await passCourses(profileId)
   expect(await (await luluskanIds([profileId])).json()).toMatchObject({ changed: 1 })
-}
-// A Lulus the upload made before 2026-11-28, as it still sits in the data: no nilai, lulus_via 'unggah'
-const asOldUploadLulus = async (profileId: string) => {
-  await lulusNow(profileId)
-  await db.update(wisudaRecords).set({ lulusVia: 'unggah' }).where(eq(wisudaRecords.studentProfileId, profileId))
-  await db.delete(examGrades).where(inArray(examGrades.magangId, db.select({ id: magang.id }).from(magang).where(eq(magang.studentProfileId, profileId))))
 }
 // A result as it should answer: with the time kasir's figures last came in (read after the call that synced them)
 const synced = <T extends object>(o: T) => ({ ...o, kasirSyncedAt: kasirSyncedAt()?.toISOString() ?? null })
@@ -419,74 +413,64 @@ test('Urungkan lulus after Luluskan keeps the laporan and returns the student to
 })
 
 test('each undo refusal names its one cause', async () => {
-  // Each cause on two students: a Lulus the upload made before 2026-11-28 (for Urungkan unggah laporan), one Luluskan did (for Urungkan lulus)
   const lulus = async (nim: string) => {
-    const byUpload = await returned({ nim: `${nim}1` })
-    const byLuluskan = await returned({ nim: `${nim}2` })
-    for (const s of [byUpload, byLuluskan]) expect((await send(s.profileId)).status).toBe(200)
-    await asOldUploadLulus(byUpload.profileId)
-    await lulusNow(byLuluskan.profileId)
-    const pair: [typeof byUpload, typeof byLuluskan] = [byUpload, byLuluskan]
-    return pair
+    const s = await returned({ nim })
+    expect((await send(s.profileId)).status).toBe(200)
+    await lulusNow(s.profileId)
+    return s
   }
   const act = async (action: string, profileId: string, extra: object = {}) =>
     expect((await post('/api/graduation-candidates/actions', { action, ids: [(await candidateOf(profileId)).id], ...extra })).status).toBe(200)
   // Diwisuda at a gelombang that has closed (which also gave a Status alumni: attendance is the cause named)
   const first = await makeRound({ name: 'Gelombang 1 · 2026', ...passed() })
-  const attended = await lulus('24FBS100')
-  for (const s of attended) await act('tandai_bayar', s.profileId)
+  const attended = await lulus('24FBS1001')
+  await act('tandai_bayar', attended.profileId)
   expect((await closeAllHadir(app, await cookieFor(app), first.id)).status).toBe(200)
   await makeRound({ name: 'Gelombang 2 · 2027', ...OPEN })
-  const paid = await lulus('24FBS101')
-  for (const s of paid) await act('tandai_bayar', s.profileId)
-  const away = await lulus('24FBS102')
-  for (const s of away) await act('tidak_ikut', s.profileId, { reason: 'Kerja' })
-  const alumni = await lulus('24FBS103')
-  expect((await post('/api/students/alumni-status', { target: { ids: alumni.map((s) => s.profileId) }, alumniStatus: 'landbase', workplace: 'Hotel X', since: '2026-01-05' })).status).toBe(200)
-  const later = await lulus('24FBS104')
-  for (const s of later) expect((await post(`/api/students/${s.profileId}/continue`, await lanjutBody({ level: 'd2', jurusan: 'FBS', intakeYear: 2027 }))).status).toBe(201)
+  const paid = await lulus('24FBS1002')
+  await act('tandai_bayar', paid.profileId)
+  const away = await lulus('24FBS1003')
+  await act('tidak_ikut', away.profileId, { reason: 'Kerja' })
+  const alumni = await lulus('24FBS1004')
+  expect((await post('/api/students/alumni-status', { target: { ids: [alumni.profileId] }, alumniStatus: 'landbase', workplace: 'Hotel X', since: '2026-01-05' })).status).toBe(200)
+  const later = await lulus('24FBS1005')
+  expect((await post(`/api/students/${later.profileId}/continue`, await lanjutBody({ level: 'd2', jurusan: 'FBS', intakeYear: 2027 }))).status).toBe(201)
   // A transkrip was downloaded, which gave the No Sertifikat for good (the one kept as text, and one from before the text was)
-  const numbered = await lulus('24FBS105')
-  await ownerDb.update(studentProfiles).set({ certificateNumber: 7, certificateLabel: '0007/SPI-24/TD1/X/2026' }).where(eq(studentProfiles.id, defined(numbered[0]).profileId))
-  await ownerDb.update(studentProfiles).set({ certificateNumber: 8 }).where(eq(studentProfiles.id, defined(numbered[1]).profileId))
+  const numbered = await lulus('24FBS1006')
+  const numberedBefore = await lulus('24FBS1007')
+  await ownerDb.update(studentProfiles).set({ certificateNumber: 7, certificateLabel: '0007/SPI-24/TD1/X/2026' }).where(eq(studentProfiles.id, numbered.profileId))
+  await ownerDb.update(studentProfiles).set({ certificateNumber: 8 }).where(eq(studentProfiles.id, numberedBefore.profileId))
   // SAK-54: the student page reads this, so it stops offering an Urungkan the API refuses
   const given = async (id: string) => (await (await call(app, 'GET', `/api/students/${id}`, { cookie: await cookieFor(app) })).json()).certificateGiven
-  expect([await given(defined(numbered[0]).profileId), await given(defined(numbered[1]).profileId), await given(defined(paid[0]).profileId)]).toEqual([true, true, false])
+  expect([await given(numbered.profileId), await given(numberedBefore.profileId), await given(paid.profileId)]).toEqual([true, true, false])
 
+  const nomor = (no: string) => `No Sertifikat ${no} sudah diberikan saat transkripnya diunduh. Minta Admin Sistem menarik nomor itu lewat Tarik kembali nomor di Pengaturan dokumen dulu, lalu Urungkan lagi.`
   const cases: [Awaited<ReturnType<typeof lulus>>, string, string][] = [
     [attended, 'UNDO_ATTENDED', 'Sudah tercatat di Gelombang 1 · 2026, yang sudah ditutup. Bila kehadirannya salah, perbaiki lewat Koreksi kehadiran dulu.'],
     [paid, 'UNDO_FEE_PAID', 'Biaya wisudanya sudah ditandai dibayar. Hapus tanda bayar dulu, lalu Urungkan lagi.'],
     [away, 'UNDO_TIDAK_IKUT', 'Sedang Tidak ikut di Gelombang 2 · 2027. Pilih Ikutkan gelombang ini dulu, lalu Urungkan lagi.'],
     [alumni, 'UNDO_ALUMNI', 'Status alumninya sudah diisi. Hapus status alumni dulu, lalu Urungkan lagi.'],
     [later, 'UNDO_LATER_PROGRAM', 'Mahasiswa ini sudah lanjut ke program berikutnya dari kelulusan ini. Urungkan lanjut program dulu, lalu Urungkan lagi.'],
+    [numbered, 'UNDO_NOMOR_SERTIFIKAT', nomor('0007/SPI-24/TD1/X/2026')],
+    [numberedBefore, 'UNDO_NOMOR_SERTIFIKAT', nomor('8')],
   ]
-  const nomor = (no: string) => `No Sertifikat ${no} sudah diberikan saat transkripnya diunduh. Minta Admin Sistem menarik nomor itu lewat Tarik kembali nomor di Pengaturan dokumen dulu, lalu Urungkan lagi.`
-  const both = (message: string): [string, string] => [message, message]
-  for (const [[byUpload, byLuluskan], code, [uploadMessage, lulusMessage]] of [
-    ...cases.map(([pair, code, message]) => [pair, code, both(message)] as const),
-    [numbered, 'UNDO_NOMOR_SERTIFIKAT', [nomor('0007/SPI-24/TD1/X/2026'), nomor('8')]] as const,
-  ]) {
-    const res = await undoUpload(byUpload.profileId)
-    expect(res.status, code).toBe(409)
-    expect((await res.json()).error, code).toEqual({ code, message: uploadMessage })
-    // Urungkan lulus answers the same cause as a skip that names the student
-    const bulk = await undoLulus(byLuluskan.profileId)
-    expect([bulk.status, await bulk.json()], code).toEqual([200, { changed: 0, changedIds: [], skipped: [{ id: byLuluskan.profileId, nim: expect.any(String), name: expect.any(String), reason: code, message: lulusMessage }] }])
-    for (const s of [byUpload, byLuluskan]) expect(defined(await profileOf(s.profileId)).status).toBe('lulus')
+  // Each a skip that names the student and the one cause
+  for (const [s, code, message] of cases) {
+    const res = await undoLulus(s.profileId)
+    expect([res.status, await res.json()], code).toEqual([200, { changed: 0, changedIds: [], skipped: [{ id: s.profileId, nim: expect.any(String), name: expect.any(String), reason: code, message }] }])
+    expect(defined(await profileOf(s.profileId)).status).toBe('lulus')
   }
-  expect(await db.select().from(wisudaRecords)).toHaveLength(12)
+  expect(await db.select().from(wisudaRecords)).toHaveLength(7)
   expect(fakeDrive.trashed).toEqual([])
-}, 20_000) // Twelve students taken through the flow: under a whole-suite run on CI it took over the 5 s default
+}, 20_000) // Seven students taken through the flow: under a whole-suite run on CI it took over the 5 s default
 
-test('only the latest step is undone: each Urungkan refuses the other step\'s Lulus, and a laporan with a later step', async () => {
+test('only the latest step is undone: Urungkan unggah laporan refuses a Lulus and a laporan with a later step', async () => {
   await makeRound(OPEN)
   const owes = { totalFee: 20_000_000, outstandingBalance: 1_000 }
   const inHouse = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1' })
-  // Lulus the upload made before 2026-11-28: from Training (which ended the magang that day), and from In house after Kembali
-  const fromTraining = await training({ nim: '24FBS1002' })
-  const fromReturned = await returned({ nim: '24FBS1003' })
-  // Lulus made by Luluskan, after the laporan and the nilai
+  // Lulus, after the laporan and the nilai: from In house after Kembali, and from Training, whose upload ended the magang
   const byLuluskan = await returned({ nim: '24FBS1004' })
+  const fromTraining = await training({ nim: '24FBS1002' })
   // The laporan, then Cuti and back to In house: the laporan is no longer the latest step
   const thenCuti = await returned({ nim: '24FBS1005', ...owes })
   // Kembali, Cuti and back to In house, then the laporan: it is the latest step
@@ -496,19 +480,18 @@ test('only the latest step is undone: each Urungkan refuses the other step\'s Lu
       expect((await call(app, 'PATCH', `/api/students/${profileId}`, { cookie: await cookieFor(app), json })).status).toBe(200)
     }
   }
-  for (const s of [fromTraining, fromReturned, byLuluskan, thenCuti]) expect((await send(s.profileId)).status).toBe(200)
-  for (const s of [fromTraining, fromReturned]) await asOldUploadLulus(s.profileId)
+  for (const s of [byLuluskan, fromTraining, thenCuti]) expect((await send(s.profileId)).status).toBe(200)
   expect((await gradeExam(app, byLuluskan.profileId, 'ujian_laporan')).status).toBe(200)
-  await lulusNow(byLuluskan.profileId)
+  for (const s of [byLuluskan, fromTraining]) await lulusNow(s.profileId)
   await away(thenCuti.profileId)
   await away(cutiFirst.profileId)
   expect((await send(cutiFirst.profileId)).status).toBe(200)
 
   const changed = 'Langkah terakhirnya sudah berubah. Muat ulang halaman, lalu coba lagi.'
-  const useLaporan = 'Lulus ini tercatat bersama unggah laporan akhir. Pakai Urungkan unggah laporan.'
   const refusals: [() => Promise<Response>, string, string][] = [
     [() => undoUpload(inHouse.profileId), 'LANGKAH_BERUBAH', changed],
     [() => undoUpload(byLuluskan.profileId), 'USE_URUNGKAN_LULUS', 'Urungkan lulus dulu, lalu urungkan laporannya.'],
+    [() => undoUpload(fromTraining.profileId), 'USE_URUNGKAN_LULUS', 'Urungkan lulus dulu, lalu urungkan laporannya.'],
     [() => undoUpload(thenCuti.profileId), 'LANGKAH_BERUBAH', `Statusnya In house sejak ${formatTanggal(today())}, setelah laporan ini diterima, jadi unggahannya tidak bisa diurungkan. Bila filenya salah, unggah yang benar untuk menggantinya.`],
   ]
   for (const [undo, code, message] of refusals) {
@@ -517,14 +500,13 @@ test('only the latest step is undone: each Urungkan refuses the other step\'s Lu
     expect((await res.json()).error, code).toEqual({ code, message })
   }
   // Urungkan lulus names each refusal as a skip, and still undoes the one it can: one request for all of them
-  const mixed = await (await post('/api/magang/lulus/undo', { ids: [inHouse.profileId, fromTraining.profileId, fromReturned.profileId, byLuluskan.profileId, crypto.randomUUID()] })).json()
+  const mixed = await (await post('/api/magang/lulus/undo', { ids: [inHouse.profileId, byLuluskan.profileId, crypto.randomUUID()] })).json()
   expect(mixed).toMatchObject({ changed: 1, changedIds: [byLuluskan.profileId] })
-  expect(mixed.skipped.map((k: { reason: string }) => k.reason).sort()).toEqual(['LANGKAH_BERUBAH', 'TIDAK_DITEMUKAN', 'USE_URUNGKAN_LAPORAN', 'USE_URUNGKAN_LAPORAN'].sort())
+  expect(mixed.skipped.map((k: { reason: string }) => k.reason).sort()).toEqual(['LANGKAH_BERUBAH', 'TIDAK_DITEMUKAN'])
   expect(mixed.skipped.find((k: { reason: string }) => k.reason === 'LANGKAH_BERUBAH').message).toBe(changed)
-  expect(mixed.skipped.find((k: { reason: string }) => k.reason === 'USE_URUNGKAN_LAPORAN').message).toBe(useLaporan)
   // Back to Lulus for the steps below
   expect(await (await luluskanIds([byLuluskan.profileId])).json()).toMatchObject({ changed: 1 })
-  for (const s of [fromTraining, fromReturned, byLuluskan]) expect(defined(await profileOf(s.profileId)).status).toBe('lulus')
+  for (const s of [fromTraining, byLuluskan]) expect(defined(await profileOf(s.profileId)).status).toBe('lulus')
   expect(await magangOf(thenCuti.profileId)).toMatchObject([{ laporanDriveId: expect.any(String) }])
   expect(fakeDrive.trashed).toEqual([])
   // The laporan after the Cuti is the latest step, so it is undone
@@ -749,70 +731,36 @@ test('Urungkan unggah laporan reopens the magang under its dosen pembimbing only
   const s = await imported({ nim: '24FBS1001', statusSince: undefined })
   await db.update(magang).set({ supervisorId: dosen.id }).where(eq(magang.studentProfileId, s.profileId))
   expect((await send(s.profileId)).status).toBe(200)
-  await asOldUploadLulus(s.profileId)
   await db.update(users).set({ isActive: false }).where(eq(users.id, dosen.id))
   // Without a replacement: refused, naming the dosen, as Urungkan kembali does
   const gone = await undoUpload(s.profileId)
   expect(gone.status).toBe(409)
   expect((await gone.json()).error).toEqual({ code: 'PEMBIMBING_TIDAK_AKTIF', message: 'Dosen pembimbingnya, Pak Budi, sudah tidak aktif. Pilih dosen pembimbing pengganti, lalu urungkan lagi.' })
-  expect(defined(await profileOf(s.profileId)).status).toBe('lulus')
+  expect(defined(await profileOf(s.profileId)).status).toBe('in_house')
   expect(fakeDrive.trashed).toEqual([])
   // A replacement who is no dosen is refused before anything changes
   const notDosen = await createUser({ roles: ['staf_akademik'], name: 'Bu Staf' })
   const wrong = await post('/api/magang/laporan/undo', { studentProfileId: s.profileId, supervisorId: notDosen.id })
   expect([wrong.status, (await wrong.json()).error.code]).toEqual([400, 'NOT_A_LECTURER'])
-  // Nor one who is a penguji of its ujian laporan magang (picked before the Lulus; written straight here, as a Lulus locks the nilai)
+  // Nor one who is a penguji of its ujian laporan magang (written straight here)
   const penguji = await makeDosen({ name: 'Pak Uji' })
   const { id: magangId } = firstRow(await magangOf(s.profileId))
-  await db.insert(examGrades).values({ exam: 'ujian_laporan', magangId, role: 'penguji_1', dosenId: penguji.id })
+  // The pembimbing's own row, emptied again, goes with them when they are replaced
+  await db.insert(examGrades).values([{ exam: 'ujian_laporan', magangId, role: 'penguji_1', dosenId: penguji.id }, { exam: 'ujian_laporan', magangId, role: 'pembimbing' }])
   const clash = await post('/api/magang/laporan/undo', { studentProfileId: s.profileId, supervisorId: penguji.id })
-  // SAK-84: a Lulus locks the nilai, so Isi nilai can't change the penguji: the only step is another dosen
-  expect([clash.status, (await clash.json()).error]).toEqual([409, { code: 'DOSEN_SAMA', message: 'Dosen ini sudah menjadi Penguji 1 ujian laporan magang. Ketiga dosen penilainya harus orang yang berbeda. Pilih dosen lain.' }])
-  expect(defined(await profileOf(s.profileId)).status).toBe('lulus')
+  expect([clash.status, (await clash.json()).error]).toEqual([409, { code: 'DOSEN_SAMA', message: 'Dosen ini sudah menjadi Penguji 1 ujian laporan magang. Ketiga dosen penilainya harus orang yang berbeda. Pilih dosen lain, atau ganti dosen itu dulu lewat Isi nilai.' }])
+  expect(defined(await profileOf(s.profileId)).status).toBe('in_house')
   // With an active dosen: Training again under them, from the unknown Sejak it had; the audit row keeps both dosen
   const sari = await makeDosen({ name: 'Bu Sari' })
   expect((await post('/api/magang/laporan/undo', { studentProfileId: s.profileId, supervisorId: sari.id })).status).toBe(204)
   expect(await profileOf(s.profileId)).toMatchObject({ status: 'training', statusSince: null })
   expect(await magangOf(s.profileId)).toMatchObject([{ endedAs: null, laporanDriveId: null, supervisorId: sari.id }])
+  expect(await db.select({ role: examGrades.role }).from(examGrades).where(eq(examGrades.magangId, magangId))).toEqual([{ role: 'penguji_1' }])
   const log = firstRow(await db.select().from(auditLogs).where(eq(auditLogs.action, 'magang.laporan_undone')))
   expect([log.before, log.after]).toMatchObject([{ supervisorId: dosen.id }, { supervisorId: sari.id }])
   // Urungkan lulus never reopens a magang, so its body takes no dosen
   const strict = await post('/api/magang/lulus/undo', { ids: [s.profileId], supervisorId: sari.id })
   expect([strict.status, (await strict.json()).error.code]).toEqual([422, 'VALIDATION_ERROR'])
-})
-
-test('Urungkan unggah laporan is refused when the person already studies another program', async () => {
-  const d1 = await training({ nim: '24FBS1001' })
-  expect((await send(d1.profileId)).status).toBe(200)
-  await asOldUploadLulus(d1.profileId)
-  await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd2', userId: d1.userId })
-  const res = await undoUpload(d1.profileId)
-  expect(res.status).toBe(409)
-  expect((await res.json()).error.code).toBe('ANOTHER_PROFILE_ACTIVE')
-  expect(defined(await profileOf(d1.profileId)).status).toBe('lulus')
-  expect(fakeDrive.trashed).toEqual([])
-  expect(await db.select().from(auditLogs).where(eq(auditLogs.action, 'magang.laporan_undone'))).toEqual([])
-})
-
-// (a) The magang to reopen is the one the removed Lulus period names, never "the latest by created_at"
-test('Urungkan unggah laporan reopens the magang its Lulus period names, and says so plainly when that link is missing', async () => {
-  // A Lulus the upload made before 2026-11-28 on the return day itself: one Lulus period straight after Training, naming the magang
-  const s = await training({ nim: '24FBS1001' })
-  await makeDosen()
-  await makeDosen() // the seed's two penguji, besides the supervisor
-  await seedGraduate(db, { profileId: s.profileId, uploadedOn: today(), laporanName: 'Laporan.pdf' })
-  await db.delete(examGrades) // an upload-made Lulus has no nilai on it, or Urungkan would stop at NILAI_ADA
-  await db.update(wisudaRecords).set({ lulusVia: 'unggah' }).where(eq(wisudaRecords.studentProfileId, s.profileId))
-  const m = firstRow(await magangOf(s.profileId))
-  expect((await periods(s.profileId))[0]).toEqual({ status: 'lulus', startedOn: today(), magangId: m.id })
-  // Broken by hand: the Lulus period no longer names its magang
-  await ownerDb.update(statusPeriods).set({ magangId: null }).where(and(eq(statusPeriods.studentProfileId, s.profileId), eq(statusPeriods.status, 'lulus')))
-  const err = await undoLaporan({ studentProfileId: s.profileId }, await staffActor()).catch((e: unknown) => e)
-  expect(err).toBeInstanceOf(Error)
-  expect(err).not.toBeInstanceOf(TypeError)
-  expect((err as Error).message).toBe(`entry ${s.profileId}: the Lulus period above Training names no magang to reopen`)
-  expect(defined(await profileOf(s.profileId)).status).toBe('lulus')
-  expect(fakeDrive.trashed).toEqual([])
 })
 
 // (b) The day the upload and Luluskan are given is their "today", even one the real clock hasn't reached
@@ -843,7 +791,7 @@ test('a graduate made by seedGraduate looks like one made by the laporan, the ni
     const m = firstRow(await magangOf(profileId))
     return {
       candidate: { word: c.word, roundId: c.roundId, feePaidAt: c.feePaidAt, lulusVia: c.lulusVia },
-      // The seed makes Lulus begin on the Kembali (no In house day between), which only a same-day upload made before
+      // The seed makes Lulus begin on the Kembali (no In house day between)
       lulus: defined((await periods(profileId))[0]).startedOn,
       magang: { endedOn: m.endedOn, endedAs: m.endedAs, endedByLaporan: m.endedByLaporan, laporanReceivedOn: m.laporanReceivedOn, passed: Number(defined((await db.select({ a: examAverageSql('ujian_laporan', magang.id) }).from(magang).where(eq(magang.id, m.id)))[0]).a) > 0 },
     }
@@ -930,29 +878,27 @@ test('a Tanggal kembali sent for a Lulus student is refused naming the Kembali a
   expect(fakeDrive.uploads).toHaveLength(1)
 })
 
-// Lulus ends the kelas membership (the owner, 2026-11-27); each Urungkan opens it again while the kelas still fits
-test('Lulus, by Luluskan or by an old upload, leaves the kelas; each Urungkan puts the student back in it', async () => {
+// Lulus ends the kelas membership (the owner, 2026-11-27); Urungkan lulus opens it again while the kelas still fits
+test('Lulus leaves the kelas; Urungkan lulus puts the student back in it', async () => {
   await makeRound(OPEN)
   const term = await makeTerm({ academicYear: 2026, kind: 'ganjil', isActive: true })
   const kelas = await makeCohort({ jurusan: 'FBS', intakeYear: 2026, code: 'FBS-26A' })
   await makePackage({ level: 'd1', semester: 1, courseIds: [(await makeCourse('MK101')).id] })
-  const a = await returned({ nim: '26FBS1001', cohortId: kelas.id })
   const b = await returned({ nim: '26FBS1002', cohortId: kelas.id })
   const c = await returned({ nim: '26FBS1003', cohortId: kelas.id })
   expect((await post('/api/class-offerings/generate', { termId: term.id, cohorts: [{ cohortId: kelas.id, semester: 1 }] })).status).toBe(200)
   const kelasOf = async (id: string) => (await (await call(app, 'GET', `/api/students/${id}`, { cookie: await cookieFor(app) })).json()) as { cohort: { id: string } | null; leftCohort?: { id: string } | null }
   const broken = async () => (await checkData(ownerDb)).filter((r) => r.status === 'broken').map((r) => r.name)
 
-  for (const s of [a, b, c]) expect((await send(s.profileId)).status).toBe(200)
-  await asOldUploadLulus(a.profileId)
-  await lulusNow(b.profileId)
-  await lulusNow(c.profileId)
-  for (const s of [a, b, c]) expect(await kelasOf(s.profileId)).toMatchObject({ cohort: null, leftCohort: { id: kelas.id } })
+  for (const s of [b, c]) {
+    expect((await send(s.profileId)).status).toBe(200)
+    await lulusNow(s.profileId)
+  }
+  for (const s of [b, c]) expect(await kelasOf(s.profileId)).toMatchObject({ cohort: null, leftCohort: { id: kelas.id } })
   expect(await broken()).toEqual([])
 
-  expect((await undoUpload(a.profileId)).status).toBe(204)
   expect((await undoLulus(b.profileId)).status).toBe(200)
-  for (const s of [a, b]) expect((await kelasOf(s.profileId)).cohort?.id).toBe(kelas.id)
+  expect((await kelasOf(b.profileId)).cohort?.id).toBe(kelas.id)
   expect(await broken()).toEqual([])
 
   // Tahun masuk corrected after Lulus: the kelas no longer fits, so the Urungkan leaves them without one, and out of its class
@@ -1386,14 +1332,4 @@ test('the wisuda steps of a Lulus that was undone keep their student in Log Audi
   const after = await history()
   expect(after[0]).toBe('student.lulus_undone')
   expect(after.filter((a: string) => a.startsWith('graduation.'))).toEqual(steps)
-})
-
-test('Urungkan unggah laporan of a Lulus the upload made names the wisuda record it removed too', async () => {
-  const s = await returned({ nim: '24FBS1002' })
-  expect((await send(s.profileId)).status).toBe(200)
-  await asOldUploadLulus(s.profileId)
-  const { id: recordId } = firstRow(await db.select({ id: wisudaRecords.id }).from(wisudaRecords))
-  expect((await undoUpload(s.profileId)).status).toBe(204)
-  const log = firstRow(await db.select().from(auditLogs).where(eq(auditLogs.action, 'magang.laporan_undone')))
-  expect(log.before).toMatchObject({ wisudaRecordId: recordId })
 })

@@ -3,7 +3,6 @@ import type { OpenAPIHono } from '@hono/zod-openapi'
 import { and, eq, isNull } from 'drizzle-orm'
 import { db } from '../src/db/client.ts'
 import { graduationRounds, wisudaEntries, wisudaRecords } from '../src/modules/graduation/schema.ts'
-import type { LulusVia } from '../src/modules/graduation/schema.ts'
 import type { RoundInput } from '../src/modules/graduation/rounds.ts'
 import { FROZEN_WEIGHTS, aspectScoreKey, aspectsOf } from '../src/modules/magang/exam-sql.ts'
 import type { Exam, GraderRole } from '../src/modules/magang/exam-sql.ts'
@@ -27,14 +26,14 @@ export async function makeRound(over: Partial<RoundInput> & { closed?: boolean }
 }
 
 /**
- * A wisuda record written straight to the database as facts, made by Luluskan unless `via` says otherwise. With
+ * A wisuda record written straight to the database as facts, as Luluskan leaves it. With
  * `roundId`, its entry there: Tidak ikut with `tidakIkut`, and in a closed gelombang the `outcome` it ended as (Hadir
  * carries the fee tick, as closing requires). `batal` is Batal wisuda. With `laporanOn`, a finished magang whose laporan
  * came in that day (which decides the gelombang a student joins); without it there is none, as tests that need the
  * upload itself upload it.
  */
 export async function makeCandidate(opts: {
-  profileId: string; roundId?: string | null; feePaid?: boolean; tidakIkut?: string; outcome?: 'hadir' | 'tidak_hadir' | 'tidak_ikut'; batal?: string; via?: LulusVia; laporanOn?: string
+  profileId: string; roundId?: string | null; feePaid?: boolean; tidakIkut?: string; outcome?: 'hadir' | 'tidak_hadir' | 'tidak_ikut'; batal?: string; laporanOn?: string
 }) {
   if (opts.laporanOn) {
     const dosen = (await makeDosen()).id
@@ -49,7 +48,7 @@ export async function makeCandidate(opts: {
   const now = new Date()
   const record = firstRow(await db
     .insert(wisudaRecords)
-    .values({ studentProfileId: opts.profileId, lulusVia: opts.via ?? 'luluskan', feePaidAt: opts.feePaid || opts.outcome === 'hadir' ? now : null, batalReason: opts.batal ?? null, batalAt: opts.batal ? now : null })
+    .values({ studentProfileId: opts.profileId, lulusVia: 'luluskan', feePaidAt: opts.feePaid || opts.outcome === 'hadir' ? now : null, batalReason: opts.batal ?? null, batalAt: opts.batal ? now : null })
     .returning())
   if (opts.roundId) {
     const tidakIkutReason = opts.tidakIkut ?? (opts.outcome === 'tidak_ikut' ? 'Tidak ikut' : null)
