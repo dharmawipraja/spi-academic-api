@@ -24,6 +24,7 @@ pnpm latihan:api                           # terminal 1: the practice API on :31
 cd ../academic-web && pnpm dev:latihan     # terminal 2: the practice web on :5174
 ```
 
+- If your normal `pnpm dev` is running in `academic-web`, stop it first. Vite allows one dev server per folder, so `pnpm dev:latihan` stops with "Found another Vite dev process for this project".
 - Open http://localhost:5174 and sign in as `peserta1@latihan.local`, `peserta2@…` or `peserta3@…`.
 - The password is `LATIHAN_PASSWORD` in `academic-api/src/scripts/latihan.ts`. Type it in for the participant; it's not on the cards.
 - `fasilitator@latihan.local` (same password) can also open the audit log, to see afterwards what a participant did.
