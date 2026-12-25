@@ -32,7 +32,7 @@ const PROGRAM_MONTHS: Record<Level, number> = { d1: 12, d2: 24, d3: 36 }
 const MONTH = 30.44 * 86_400_000
 const addMonths = (d: Date, n: number) => { const x = new Date(d); x.setUTCMonth(x.getUTCMonth() + n); return x }
 // When an intake began: Reguler in September of its tahun masuk, Non-reguler the February after (owner, 2026-11-22)
-const entryOf = (intakeYear: number, wave: IntakeWave) => wave === 'reguler' ? new Date(Date.UTC(intakeYear, 8, 1)) : new Date(Date.UTC(intakeYear + 1, 1, 1))
+export const entryOf = (intakeYear: number, wave: IntakeWave) => wave === 'reguler' ? new Date(Date.UTC(intakeYear, 8, 1)) : new Date(Date.UTC(intakeYear + 1, 1, 1))
 const semesterAt = (level: Level, monthsIn: number) => Math.min(Math.max(Math.floor(monthsIn / 6) + 1, 1), PROGRAM_MONTHS[level] / 6)
 // The program's magang semesters (SPI, 2026-12-01): when the first begins and the last ends, counted from the entry
 const magangStart = (level: Level, entry: Date) => addMonths(entry, 6 * SEMESTER_KINDS[level].indexOf('magang'))
