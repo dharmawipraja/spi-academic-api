@@ -3,7 +3,7 @@ import { expect, test } from 'vitest'
 import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
 import { auditLogs } from '../src/modules/audit/schema.ts'
-import { curriculumPackages } from '../src/modules/curriculum/schema.ts'
+import { curriculumPackageCourses, curriculumPackages } from '../src/modules/curriculum/schema.ts'
 import { classOfferings } from '../src/modules/offerings/schema.ts'
 import { priorCourseGrades } from '../src/modules/students/schema.ts'
 import { call, cookieFor, jurusanId, makeCohort, makeCourse, makePackage, makeStudent, makeTerm, ownerDb, sheetFile, upload } from './helpers.ts'
@@ -143,37 +143,42 @@ test('two identical imports at once never produce a 500', async () => {
   expect(items[0].courses.map((c: { code: string }) => c.code)).toEqual(['MK01', 'MK02'])
 })
 
-test('a package saved with no courses is gone, so it no longer holds its jurusan', async () => {
+test('a package saved with no courses is no longer listed or counted, and no longer holds its jurusan', async () => {
   const cookie = await cookieFor(app)
   const hk = await jurusanId('HK')
   const a = await makeCourse('MK01', 3)
   const put = (courseIds: string[]) => call(app, 'PUT', `/api/curriculum-packages/${hk}/d1/1`, { cookie, json: { courseIds } })
   expect((await put([a.id])).status).toBe(200)
+  // One with mata kuliah does hold it
+  const held = await call(app, 'DELETE', `/api/jurusan/${hk}`, { cookie })
+  expect([held.status, (await held.json()).error.code]).toEqual([409, 'JURUSAN_IN_USE'])
   const emptied = await put([])
   expect(emptied.status).toBe(200)
   expect((await emptied.json()).courses).toEqual([])
-  expect(await db.select().from(curriculumPackages)).toEqual([])
+  expect(await (await call(app, 'GET', '/api/curriculum-packages', { cookie })).json()).toMatchObject({ items: [], total: 0 })
   expect((await call(app, 'DELETE', `/api/jurusan/${hk}`, { cookie })).status).toBe(204)
+  expect(await db.select().from(curriculumPackages)).toEqual([])
 })
 
-// Another save emptying the package (and so deleting its row) while this one waits on the row: this one's courses still land
-test('a save or import that waits on a package another save is emptying puts its courses in a new package, never a 500', async () => {
+// Another save emptying the package while this one waits on its row: this one's courses still land
+test('a save or import that waits on a package another save is emptying still puts its courses in it, never a 500', async () => {
   const cookie = await cookieFor(app)
   const fbs = await jurusanId('FBS')
   const a = await makeCourse('MK01')
+  const other = await makeCourse('MK02')
   const file = await sheetFile([['Jurusan', 'Program', 'Semester', 'Kode Mata Kuliah'], ['FBS', 'D1', 1, 'MK01']])
   const send = [
     () => call(app, 'PUT', `/api/curriculum-packages/${fbs}/d1/1`, { cookie, json: { courseIds: [a.id] } }),
     () => upload(app, '/api/curriculum-packages/import', { cookie, file }),
   ]
   for (const request of send) {
-    await db.insert(curriculumPackages).values({ jurusanId: fbs, level: 'd1', semester: 1 })
+    await makePackage({ level: 'd1', semester: 1, courseIds: [other.id] })
     let pending: Promise<Response> | undefined
     await ownerDb.transaction(async (tx) => {
       await tx.execute(sql`select id from curriculum_packages for update`)
       pending = request()
       await new Promise((done) => setTimeout(done, 300))
-      await tx.execute(sql`delete from curriculum_packages`)
+      await tx.execute(sql`delete from curriculum_package_courses`)
     })
     const res = await pending!
     expect(res.status, await res.clone().text()).toBe(200)
@@ -200,7 +205,7 @@ test('a magang or tugas akhir semester takes no mata kuliah, on the board or in 
     { row: 2, column: 'Semester', message: 'Semester 3 D2 adalah semester magang, jadi tidak ada mata kuliah.' },
     { row: 3, column: 'Semester', message: 'Semester 6 D3 adalah semester tugas akhir, jadi tidak ada mata kuliah.' },
   ])
-  expect(await db.select().from(curriculumPackages)).toEqual([])
+  expect(await db.select().from(curriculumPackageCourses)).toEqual([])
 })
 
 test('the package list filters by jurusan and program, orders by jurusan, program and semester, and pages', async () => {

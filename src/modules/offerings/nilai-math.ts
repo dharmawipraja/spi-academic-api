@@ -125,7 +125,7 @@ export const priorGradesSql = (profileIds: SQL): SQL => sql`
  * Inside the chain's lateral over its counted class rows, with the kurikulum package `k` in scope: whether the chain
  * attended a later semester in a term that started before this semester's kurikulum was made. It was empty then, so
  * Buat kelas kuliah gave the chain nothing there, and filling it later doesn't make it owed (SAK-94, owner 2026-12-13).
- * An emptied package's row is deleted (curriculum savePackage), so a refilled semester is dated by its refill.
+ * An emptied semester keeps its date unless a term started while it was empty (curriculum packagesForSave).
  */
 const pastSql = sql`coalesce(bool_or(${classOfferings.semester} > k.semester and ${terms.startedAt} < k.created_at), false)`
 

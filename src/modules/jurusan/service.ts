@@ -1,10 +1,11 @@
-import { asc, count, eq, inArray } from 'drizzle-orm'
+import { and, asc, count, eq, inArray, not } from 'drizzle-orm'
 import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
 import { AppError } from '../../lib/errors.ts'
 import { pgError } from '../../db/errors.ts'
 import type { Actor } from '../../types.ts'
 import { recordAudit } from '../audit/service.ts'
+import { curriculumPackages, packageFilledSql } from '../curriculum/schema.ts'
 import { jurusan } from './schema.ts'
 import { firstRow } from '../../lib/rows.ts'
 
@@ -68,6 +69,10 @@ export async function updateJurusan(id: string, patch: { code?: string; name?: s
 export async function deleteJurusan(id: string, actor: Actor): Promise<void> {
   try {
     await db.transaction(async (tx) => {
+      // Locked first, as saving a kurikulum locks it, so the two wait for each other in one order
+      await tx.select({ id: jurusan.id }).from(jurusan).where(eq(jurusan.id, id)).for('update')
+      // The rows its emptied kurikulum semesters keep; one with mata kuliah still refuses the delete
+      await tx.delete(curriculumPackages).where(and(eq(curriculumPackages.jurusanId, id), not(packageFilledSql)))
       const [row] = await tx.delete(jurusan).where(eq(jurusan.id, id)).returning()
       if (!row) throw notFound()
       await recordAudit({ actorId: actor.id, action: 'jurusan.deleted', entityType: 'jurusan', entityId: id, before: view(row), ip: actor.ip }, tx)

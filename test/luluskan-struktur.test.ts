@@ -12,7 +12,7 @@ import { kurikulumMissingSql, missingKurikulumSemesters } from '../src/modules/o
 import { priorCourseGrades, studentProfiles } from '../src/modules/students/schema.ts'
 import { transkripOf } from '../src/modules/students/transkrip.ts'
 import type { Level } from '../src/types.ts'
-import { call, cookieFor, lanjutBody, makeCourse, makeDosen, makePackage, makePartner, makeStudent, makeTerm, ownerDb, profileOf, tookCourse, brokenRules } from './helpers.ts'
+import { call, cookieFor, jurusanId, lanjutBody, makeCourse, makeDosen, makePackage, makePartner, makeStudent, makeTerm, ownerDb, profileOf, sheetFile, tookCourse, upload, brokenRules } from './helpers.ts'
 import { gradeAll, makeRound, passNilai, passTugasAkhir } from './graduation-helpers.ts'
 import { firstRow } from '../src/lib/rows.ts'
 import { defined } from '../src/lib/test-support.ts'
@@ -248,4 +248,49 @@ test('a kurikulum semester filled after the chain went past it is not required, 
   expect((await transkripOf(db, older.profileId)).missing).toBe(0)
   expect(await skipOf(newer.profileId)).toEqual([['KURIKULUM_BELUM_SELESAI', 'Belum mengikuti perkuliahan semester 2 (kurikulum D3 FBS). Ikutkan ia di kelas kuliah semester itu, lalu luluskan.']])
   expect(await brokenRules()).toEqual([])
+})
+
+// Emptying a kurikulum semester and filling it again (the board saves each change by itself, so replacing its only mata
+// kuliah does this) once dated it as new, and Luluskan stopped asking for it
+async function skippedSemester2() {
+  await kurikulum('d3', [1, 2, 5])
+  await db.execute(sql`update curriculum_packages set created_at = '2020-01-01T00:00:00Z', updated_at = '2020-01-01T00:00:00Z'`)
+  const s = await back('24FBS1001', 'd3')
+  await classes(s.profileId, [1, 5])
+  await db.execute(sql`update terms set started_at = '2026-01-05T00:00:00Z'`)
+  expect(await missingKurikulumSemesters(db, s.profileId)).toEqual([2])
+  const cookie = await cookieFor(app)
+  const refill = await makeCourse('KD32B')
+  const save = async (courseIds: string[]) => {
+    const res = await call(app, 'PUT', `/api/curriculum-packages/${await jurusanId('FBS')}/d3/2`, { cookie, json: { courseIds } })
+    expect(res.status, await res.clone().text()).toBe(200)
+  }
+  const importIt = async () => {
+    const file = await sheetFile([['Jurusan', 'Program', 'Semester', 'Kode Mata Kuliah'], ['FBS', 'D3', 2, 'KD32B']])
+    const res = await upload(app, '/api/curriculum-packages/import', { cookie, file })
+    expect([res.status, await res.json()]).toEqual([200, { imported: 1 }])
+  }
+  return { s, save, refill: { board: () => save([refill.id]), Excel: importIt } }
+}
+
+test.each(['board', 'Excel'] as const)('a kurikulum semester emptied and refilled (%s) is still required of a student who skipped it', async (how) => {
+  const { s, save, refill } = await skippedSemester2()
+  await save([])
+  await refill[how]()
+  expect(await missingKurikulumSemesters(db, s.profileId)).toEqual([2])
+  expect((await skipOf(s.profileId)).map(([reason]) => reason)).toEqual(['KURIKULUM_BELUM_SELESAI'])
+  expect((await transkripOf(db, s.profileId)).missing).toBe(1)
+  expect(await brokenRules()).toEqual([])
+})
+
+// It was empty when that semester started, so Buat kelas kuliah gave nothing there: SAK-94 again
+test.each([['once', 1], ['twice', 2]] as const)('a kurikulum semester that was empty when a semester started is not required after its refill (emptied %s)', async (_, times) => {
+  const { s, save, refill } = await skippedSemester2()
+  await save([])
+  await db.execute(sql`update curriculum_packages set updated_at = '2025-12-01T00:00:00Z' where semester = 2`)
+  if (times === 2) await save([])
+  await refill.board()
+  expect(await missingKurikulumSemesters(db, s.profileId)).toEqual([])
+  expect((await transkripOf(db, s.profileId)).missing).toBe(0)
+  expect((await luluskan(s.profileId)).changedIds).toEqual([s.profileId])
 })

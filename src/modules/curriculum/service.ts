@@ -13,7 +13,8 @@ import type { Actor, Level } from '../../types.ts'
 import { recordAudit } from '../audit/service.ts'
 import { courses } from '../courses/schema.ts'
 import { jurusan } from '../jurusan/schema.ts'
-import { curriculumPackageCourses, curriculumPackages } from './schema.ts'
+import { terms } from '../terms/schema.ts'
+import { curriculumPackageCourses, curriculumPackages, packageFilledSql } from './schema.ts'
 import { firstRow } from '../../lib/rows.ts'
 
 export const CurriculumPackage = z.object({
@@ -59,7 +60,7 @@ const packageColumns = {
 }
 
 export async function listPackages(q: { page: number; pageSize: number; jurusanId?: string; level?: Level }) {
-  const where = and(q.jurusanId ? eq(curriculumPackages.jurusanId, q.jurusanId) : undefined, q.level ? eq(curriculumPackages.level, q.level) : undefined)
+  const where = and(packageFilledSql, q.jurusanId ? eq(curriculumPackages.jurusanId, q.jurusanId) : undefined, q.level ? eq(curriculumPackages.level, q.level) : undefined)
   const { total } = firstRow(await db.select({ total: count() }).from(curriculumPackages).where(where))
   const rows = await db
     .select(packageColumns)
@@ -100,7 +101,25 @@ async function removedInUse(tx: DbOrTx, input: { jurusanId: string; level: Level
   return row
 }
 
-const PACKAGE_KEY = [curriculumPackages.jurusanId, curriculumPackages.level, curriculumPackages.semester]
+type PackageKey = { jurusanId: string; level: Level; semester: number }
+
+/**
+ * The rows of these packages, made or locked for a save. An emptied package keeps its row, and with it created_at, the day
+ * its semester began to count for Luluskan (nilai-math.ts pastSql), so taking the mata kuliah out and putting them back
+ * changes nothing. Only when a semester started while it was empty does it count from now on: Buat kelas kuliah gave
+ * nothing there (SAK-94). An empty row's updated_at is when it was emptied, read here before this save moves it.
+ */
+const packagesForSave = (tx: DbOrTx, keys: PackageKey[]) => {
+  const now = new Date()
+  return tx.insert(curriculumPackages).values(keys.map((k) => ({ ...k, createdAt: now, updatedAt: now }))).onConflictDoUpdate({
+    target: [curriculumPackages.jurusanId, curriculumPackages.level, curriculumPackages.semester],
+    set: {
+      updatedAt: now,
+      createdAt: sql`case when not ${packageFilledSql} and exists (select 1 from ${terms} where ${terms.startedAt} >= ${curriculumPackages.updatedAt})
+        then excluded.created_at else ${curriculumPackages.createdAt} end`,
+    },
+  }).returning()
+}
 
 export async function savePackage(input: { jurusanId: string; level: Level; semester: number; courseIds: string[]; before?: string[] }, actor: Actor): Promise<CurriculumPackage> {
   if (input.semester > LEVEL_SEMESTERS[input.level]) throw outOfRange()
@@ -114,9 +133,7 @@ export async function savePackage(input: { jurusanId: string; level: Level; seme
     const found = input.courseIds.length ? await tx.select({ id: courses.id }).from(courses).where(inArray(courses.id, input.courseIds)).for('share') : []
     if (found.length !== input.courseIds.length) throw new AppError(404, 'COURSE_NOT_FOUND', 'Mata kuliah tidak ditemukan')
 
-    const key = { jurusanId: input.jurusanId, level: input.level, semester: input.semester }
-    // An upsert locks the row, and makes it again if a save emptying it deleted it while this one waited
-    const pkg = firstRow(await tx.insert(curriculumPackages).values(key).onConflictDoUpdate({ target: PACKAGE_KEY, set: { updatedAt: new Date() } }).returning({ id: curriculumPackages.id }))
+    const pkg = firstRow(await packagesForSave(tx, [{ jurusanId: input.jurusanId, level: input.level, semester: input.semester }]))
     // Read under the row lock the upsert took, so a save that waited sees the one before it
     if (input.before) {
       const now = (await tx.select({ id: curriculumPackageCourses.courseId }).from(curriculumPackageCourses).where(eq(curriculumPackageCourses.packageId, pkg.id))).map((r) => r.id)
@@ -134,10 +151,7 @@ export async function savePackage(input: { jurusanId: string; level: Level; seme
     await recordAudit({ actorId: actor.id, action: 'curriculum_package.updated', entityType: 'curriculum_package', entityId: pkg.id, before: { courses: before }, after: { courses: after }, ip: actor.ip }, tx)
 
     const row = firstRow(await tx.select(packageColumns).from(curriculumPackages).innerJoin(jurusan, eq(jurusan.id, curriculumPackages.jurusanId)).where(eq(curriculumPackages.id, pkg.id)))
-    const saved = firstRow(await withCourses([row], tx))
-    // An emptied package is no package: its row would keep the jurusan from ever being deleted
-    if (!input.courseIds.length) await tx.delete(curriculumPackages).where(eq(curriculumPackages.id, pkg.id))
-    return saved
+    return firstRow(await withCourses([row], tx))
   })
 }
 
@@ -211,9 +225,9 @@ export async function importPackages(rows: SheetRow[], actor: Actor, dryRun = fa
   await db.transaction(async (tx) => {
     const packageKey = (t: { jurusanId: string; level: string; semester: number }) => `${t.jurusanId}|${t.level}|${t.semester}`
     const distinct = [...new Map(targets.map((t) => [packageKey(t), { jurusanId: t.jurusanId, level: t.level, semester: t.semester }])).values()]
-    // Locked and returned in one order, as savePackage does; a row an emptying save deleted meanwhile is made again
+    // In one order, so two imports at once lock the rows the same way round
     distinct.sort((a, b) => packageKey(a).localeCompare(packageKey(b)))
-    const packages = await tx.insert(curriculumPackages).values(distinct).onConflictDoUpdate({ target: PACKAGE_KEY, set: { updatedAt: new Date() } }).returning()
+    const packages = await packagesForSave(tx, distinct)
     const idByKey = new Map(packages.map((p) => [packageKey(p), p.id]))
     await tx.insert(curriculumPackageCourses).values(targets.map((t) => ({ packageId: idByKey.get(packageKey(t))!, courseId: t.courseId })))
     await recordAudit({ actorId: actor.id, action: 'curriculum_package.imported', entityType: 'curriculum_package', after: { count: targets.length }, ip: actor.ip }, tx)
