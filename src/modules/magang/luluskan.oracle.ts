@@ -326,7 +326,7 @@ function nilaiState(plan: Plan, i: number, which: number): string | null {
 }
 
 type Press = { changed: number; entries: { who: string; outcome: Outcome }[] }
-type Written = { status: string; since: string | null; via: string | null; audits: unknown[] }
+type Written = { status: string; since: string | null; record: boolean; audits: unknown[] }
 // The gelombang an entry's wisuda entry and its student.lulus audit rows name: the open one, or none
 type Joined = { entry: 'open' | null; audit: ('open' | null)[] }
 type Expected = {
@@ -354,8 +354,8 @@ function expected(plan: Plan): Expected {
       const st = defined(plan.students[t.i])
       const status = t.which < st.levels.length - 1 ? 'naik_program' : st.status
       return [t.who, lulus.includes(t.who)
-        ? { status: 'lulus', since: TODAY, via: 'luluskan', audits: [{ byActor: true, before: { status, statusSince: SINCE }, after: { status: 'lulus', statusSince: TODAY, via: 'luluskan' } }] }
-        : { status, since: SINCE, via: null, audits: [] }]
+        ? { status: 'lulus', since: TODAY, record: true, audits: [{ byActor: true, before: { status, statusSince: SINCE }, after: { status: 'lulus', statusSince: TODAY, via: 'luluskan' } }] }
+        : { status, since: SINCE, record: false, audits: [] }]
     })),
     lulus,
     // Law 7: the open gelombang when the final document came in on or before its Pendaftaran tutup, else none
@@ -689,13 +689,13 @@ async function driver(plan: Plan, observe: (checkpoint: string, value: unknown) 
       const roundOf = (id: unknown) => (id == null ? null : id === rounds.open ? 'open' : id === rounds.closed ? 'closed' : 'another')
       for (const t of targets) {
         const [period] = await tx.select({ status: currentPeriods.status, since: currentPeriods.since }).from(currentPeriods).where(eq(currentPeriods.studentProfileId, t.id))
-        const [record] = await tx.select({ via: wisudaRecords.lulusVia }).from(wisudaRecords).where(eq(wisudaRecords.studentProfileId, t.id))
+        const [record] = await tx.select({ id: wisudaRecords.id }).from(wisudaRecords).where(eq(wisudaRecords.studentProfileId, t.id))
         const audits = await tx.select({ actorId: auditLogs.actorId, before: auditLogs.before, after: auditLogs.after }).from(auditLogs)
           .where(and(eq(auditLogs.action, 'student.lulus'), eq(auditLogs.entityType, 'student'), eq(auditLogs.entityId, t.id)))
         const [entry] = await tx.select({ roundId: wisudaEntries.roundId }).from(wisudaEntries).where(eq(wisudaEntries.studentProfileId, t.id))
         gelombang[t.who] = { entry: roundOf(entry?.roundId), audit: audits.map((a) => roundOf((a.after as { roundId?: unknown } | null)?.roundId)) }
         written[t.who] = {
-          status: period?.status ?? null, since: period?.since ?? null, via: record?.via ?? null,
+          status: period?.status ?? null, since: period?.since ?? null, record: !!record,
           audits: audits.map((a) => {
             const after = a.after as { status?: unknown; statusSince?: unknown; via?: unknown } | null
             return { byActor: a.actorId === actor, before: a.before, after: { status: after?.status, statusSince: after?.statusSince, via: after?.via } }

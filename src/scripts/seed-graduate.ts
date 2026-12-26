@@ -114,7 +114,7 @@ export async function seedGraduate(db: DbOrTx, g: {
       const { id: tugasAkhirId } = firstRow(await tx.insert(tugasAkhir).values({ studentProfileId: g.profileId, driveId: `seed-ta-${g.profileId}`, name: `Tugas akhir ${g.laporanName}`, receivedOn: g.uploadedOn, receivedAt }).returning({ id: tugasAkhir.id }))
       await passExam(tx, 'tugas_akhir', tugasAkhirId, supervisorId, receivedAt)
     }
-    await tx.insert(wisudaRecords).values({ studentProfileId: g.profileId, lulusVia: 'luluskan', feePaidAt: g.feePaidAt ?? null })
+    await tx.insert(wisudaRecords).values({ studentProfileId: g.profileId, feePaidAt: g.feePaidAt ?? null })
     if (g.round && g.uploadedOn <= g.round.registrationClosesOn) {
       await tx.insert(wisudaEntries).values({ roundId: g.round.id, studentProfileId: g.profileId, joinedAt: receivedAt, outcome: g.alumni ? 'hadir' : null })
     }

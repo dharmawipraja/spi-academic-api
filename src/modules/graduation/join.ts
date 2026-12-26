@@ -29,7 +29,7 @@ export async function becomeLulus(tx: DbOrTx, profileId: string, on: string, fin
   // `on` is the caller's today, so a fixed day a test gives isn't refused as one after the real today
   await addStep(tx, profileId, { status: 'lulus', startedOn: on, actor }, on)
   const joined = await joinableRound(tx, finalReceivedOn)
-  await tx.insert(wisudaRecords).values({ studentProfileId: profileId, lulusVia: 'luluskan' })
+  await tx.insert(wisudaRecords).values({ studentProfileId: profileId })
   // A JavaScript moment, as every wisuda moment is, so an Urungkan that puts it back from the audit row matches to the millisecond
   if (joined) await tx.insert(wisudaEntries).values({ roundId: joined.id, studentProfileId: profileId, joinedAt: new Date() })
   await recordAudit({

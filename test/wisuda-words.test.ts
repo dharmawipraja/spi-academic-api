@@ -439,7 +439,7 @@ test('the Mahasiswa filter, the gelombang list and the portal give the same word
   // recordId is what the wisuda actions take (the Candidate id), so the student page can act on its own wisuda record
   const terdaftarId = inG2.find((c) => c.studentProfileId === terdaftar.profileId)?.id
   expect(terdaftarId).toBeTruthy()
-  expect((await get(`/api/students/${terdaftar.profileId}`)).graduation).toEqual({ recordId: terdaftarId, word: 'terdaftar', roundName: 'Gelombang 1 · 2027', lastRoundName: null, reason: null, batalReason: null, waitingBecause: null, feePaid: true, lulusVia: 'luluskan' })
+  expect((await get(`/api/students/${terdaftar.profileId}`)).graduation).toEqual({ recordId: terdaftarId, word: 'terdaftar', roundName: 'Gelombang 1 · 2027', lastRoundName: null, reason: null, batalReason: null, waitingBecause: null, feePaid: true })
   expect((await get(`/api/students/${diwisuda.profileId}`)).graduation).toMatchObject({ word: 'sudah_diwisuda', roundName: 'Gelombang 1 · 2026' })
   expect((await get(`/api/students/${menunggu.profileId}`)).graduation).toMatchObject({ word: 'menunggu', roundName: null, waitingBecause: 'lulus_setelah_tutup' })
   // Eight uploads, seven student logins and some thirty staff requests, each signing a staff user in (argon2)

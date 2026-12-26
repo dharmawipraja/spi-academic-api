@@ -87,7 +87,7 @@ const periods = (profileId: string) => db.select({ status: statusPeriods.status,
   .from(statusPeriods).where(eq(statusPeriods.studentProfileId, profileId)).orderBy(desc(statusPeriods.seq))
 // The wisuda record, with the word and open gelombang wisuda_status gives it
 const candidateOf = async (profileId: string) => firstRow(await db
-  .select({ id: wisudaRecords.id, word: wisudaStatus.word, roundId: wisudaStatus.roundId, feePaidAt: wisudaRecords.feePaidAt, lulusVia: wisudaRecords.lulusVia })
+  .select({ id: wisudaRecords.id, word: wisudaStatus.word, roundId: wisudaStatus.roundId, feePaidAt: wisudaRecords.feePaidAt })
   .from(wisudaRecords).innerJoin(wisudaStatus, eq(wisudaStatus.recordId, wisudaRecords.id)).where(eq(wisudaRecords.studentProfileId, profileId)))
 const listed = async (query: string) => (await studentView(app, query, await cookieFor(app))) as {
   items: { id: string; magang: Record<string, unknown> }[]; facets: { magang: { value: string; count: number }[] }
@@ -139,7 +139,7 @@ test('a lunas student\'s laporan waits for the nilai; Luluskan then makes them L
   expect(fakeDrive.uploads.map((u) => [u.name, u.bytes.length])).toEqual([['24FBS1001 - Ayu - D1 FBS - Laporan akhir.pdf', PDF.length]])
   await lulusNow(s.profileId)
   expect(await profileOf(s.profileId)).toMatchObject({ status: 'lulus', statusSince: today() })
-  expect(await candidateOf(s.profileId)).toMatchObject({ roundId: round.id, word: 'belum_bayar', feePaidAt: null, lulusVia: 'luluskan' })
+  expect(await candidateOf(s.profileId)).toMatchObject({ roundId: round.id, word: 'belum_bayar', feePaidAt: null })
   // The gelombang lists them with the laporan
   const list = await (await call(app, 'GET', `/api/graduation-rounds/${round.id}/candidates`, { cookie: await cookieFor(app) })).json()
   expect(list).toMatchObject([{ studentProfileId: s.profileId, word: 'belum_bayar', laporan: { name: '24FBS1001 - Ayu - D1 FBS - Laporan akhir.pdf', url: `/api/students/${s.profileId}/laporan`, receivedOn: today() } }])
@@ -200,8 +200,8 @@ test('Luluskan makes a now-lunas student with a passed nilai ujian laporan magan
   expect(await profileOf(a.profileId)).toMatchObject({ status: 'lulus', statusSince: today() })
   expect(await profileOf(b.profileId)).toMatchObject({ status: 'in_house' })
   // a joins the open gelombang: the laporan came in before its Pendaftaran tutup
-  expect(await db.select({ studentProfileId: wisudaRecords.studentProfileId, roundId: wisudaStatus.roundId, lulusVia: wisudaRecords.lulusVia }).from(wisudaRecords).innerJoin(wisudaStatus, eq(wisudaStatus.recordId, wisudaRecords.id)))
-    .toEqual([{ studentProfileId: a.profileId, roundId: round.id, lulusVia: 'luluskan' }])
+  expect(await db.select({ studentProfileId: wisudaRecords.studentProfileId, roundId: wisudaStatus.roundId }).from(wisudaRecords).innerJoin(wisudaStatus, eq(wisudaStatus.recordId, wisudaRecords.id)))
+    .toEqual([{ studentProfileId: a.profileId, roundId: round.id }])
   // The laporan stays as it came in
   expect(await magangOf(a.profileId)).toMatchObject([{ laporanDriveId: 'drive-1', laporanReceivedOn: today() }])
 
@@ -790,14 +790,14 @@ test('a graduate made by seedGraduate looks like one made by the laporan, the ni
     const c = await candidateOf(profileId)
     const m = firstRow(await magangOf(profileId))
     return {
-      candidate: { word: c.word, roundId: c.roundId, feePaidAt: c.feePaidAt, lulusVia: c.lulusVia },
+      candidate: { word: c.word, roundId: c.roundId, feePaidAt: c.feePaidAt },
       // The seed makes Lulus begin on the Kembali (no In house day between)
       lulus: defined((await periods(profileId))[0]).startedOn,
       magang: { endedOn: m.endedOn, endedAs: m.endedAs, endedByLaporan: m.endedByLaporan, laporanReceivedOn: m.laporanReceivedOn, passed: Number(defined((await db.select({ a: examAverageSql('ujian_laporan', magang.id) }).from(magang).where(eq(magang.id, m.id)))[0]).a) > 0 },
     }
   }
   expect(await shape(uploaded.profileId)).toEqual({
-    candidate: { word: 'belum_bayar', roundId: round.id, feePaidAt: null, lulusVia: 'luluskan' },
+    candidate: { word: 'belum_bayar', roundId: round.id, feePaidAt: null },
     lulus: '2026-04-01',
     magang: { endedOn: '2026-04-01', endedAs: 'kembali', endedByLaporan: true, laporanReceivedOn: '2026-04-01', passed: true },
   })

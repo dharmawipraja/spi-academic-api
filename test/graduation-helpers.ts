@@ -48,7 +48,7 @@ export async function makeCandidate(opts: {
   const now = new Date()
   const record = firstRow(await db
     .insert(wisudaRecords)
-    .values({ studentProfileId: opts.profileId, lulusVia: 'luluskan', feePaidAt: opts.feePaid || opts.outcome === 'hadir' ? now : null, batalReason: opts.batal ?? null, batalAt: opts.batal ? now : null })
+    .values({ studentProfileId: opts.profileId, feePaidAt: opts.feePaid || opts.outcome === 'hadir' ? now : null, batalReason: opts.batal ?? null, batalAt: opts.batal ? now : null })
     .returning())
   if (opts.roundId) {
     const tidakIkutReason = opts.tidakIkut ?? (opts.outcome === 'tidak_ikut' ? 'Tidak ikut' : null)

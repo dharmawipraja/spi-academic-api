@@ -356,7 +356,7 @@ test(`random walks keep every rule (${SEEDS} seeds x ${STEPS} steps)`, async () 
     if ((await q(sql`select 1 from audit_logs where action = 'term.activated' and entity_id = ${termNext.id}::text limit 1`)).length) reached.add('next-semester-started')
     // Lulus through Luluskan on mata kuliah nilai
     if ((await q(sql`select 1 from enrollments e join current_periods cp on cp.student_profile_id = e.student_profile_id join wisuda_records w on w.student_profile_id = e.student_profile_id
-      where cp.status = 'lulus' and w.lulus_via = 'luluskan' and e.scored_at is not null limit 1`)).length) reached.add('lulus-with-course-nilai')
+      where cp.status = 'lulus' and e.scored_at is not null limit 1`)).length) reached.add('lulus-with-course-nilai')
     if ((await q(sql`select 1 from audit_logs where action = 'student.imported' limit 1`)).length) reached.add('imported')
     // An imported row that came back from its magang: In house with a Kembali from its first period
     if ((await q(sql`select 1 from magang m join student_profiles p on p.id = m.student_profile_id where m.from_import and m.ended_as = 'kembali' limit 1`)).length) reached.add('imported-back-from-magang')

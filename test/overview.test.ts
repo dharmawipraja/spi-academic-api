@@ -107,7 +107,7 @@ test('overview says who finished: Lulus this year, the open wisuda gelombang and
   await makeStudent({ nim: '24FBS0302', jurusan: 'FBS', level: 'd1', status: 'lulus', statusSince: '2025-06-01', alumniStatus: 'landbase', alumniSince: '2025-07-01' })
   await makeStudent({ nim: '24FBS0303', jurusan: 'FBS', level: 'd1', status: 'lulus', statusSince: '2025-06-01' })
   const round = firstRow(await db.insert(graduationRounds).values({ name: 'Gelombang I 2027', registrationClosesOn: '2027-03-01', paymentInstructions: 'Transfer' }).returning({ id: graduationRounds.id }))
-  await db.insert(wisudaRecords).values({ studentProfileId: now.profileId, lulusVia: 'luluskan' })
+  await db.insert(wisudaRecords).values({ studentProfileId: now.profileId })
   await db.insert(wisudaEntries).values({ roundId: round.id, studentProfileId: now.profileId, joinedAt: new Date() })
 
   const body = await (await overview()).json()

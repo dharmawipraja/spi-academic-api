@@ -252,7 +252,7 @@ async function write(tx: DbOrTx, plan: Plan, key: string) {
     await firstPeriod(tx, id, studentId, { status: s.lulus ? 'lulus' : 'in_house', startedOn: '2026-08-01', reason: null, magangId: null })
     if (!s.lulus) continue
     const now = new Date()
-    await tx.insert(wisudaRecords).values({ studentProfileId: id, lulusVia: 'luluskan', feePaidAt: s.past === 'hadir' ? now : null, ...(s.past === 'batal' && { batalReason: 'Oracle', batalAt: now }) })
+    await tx.insert(wisudaRecords).values({ studentProfileId: id, feePaidAt: s.past === 'hadir' ? now : null, ...(s.past === 'batal' && { batalReason: 'Oracle', batalAt: now }) })
     if (s.past === 'tidak_hadir' || s.past === 'tidak_ikut' || s.past === 'hadir') {
       await tx.insert(wisudaEntries).values({ roundId: closedId, studentProfileId: id, joinedAt: now, outcome: s.past, tidakIkutReason: s.past === 'tidak_ikut' ? 'Oracle' : null })
     }

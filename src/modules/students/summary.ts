@@ -9,7 +9,7 @@ import { INTAKE_WAVES, LEVELS, hasTugasAkhir } from '../../types.ts'
 import { auditLogs } from '../audit/schema.ts'
 import { users } from '../auth/schema.ts'
 import { cohorts } from '../cohorts/schema.ts'
-import { graduationRounds, lulusViaEnum, wisudaRecords } from '../graduation/schema.ts'
+import { graduationRounds, wisudaRecords } from '../graduation/schema.ts'
 import { WaitingBecause, WisudaWord, wisudaStatus } from '../graduation/words.ts'
 import { jurusan } from '../jurusan/schema.ts'
 import { courseGaps, missingKurikulumSemesters } from '../offerings/nilai-math.ts'
@@ -151,7 +151,7 @@ export const StudentSummary = z.object({
   // Status alumni, set by hand; null until a Lulus student has one
   alumni: z.object({ status: z.enum(alumniStatusEnum.enumValues), since: IsoDay.nullable(), workplace: z.string().nullable() }).nullable(),
   // Where the student is in wisuda (wisuda_status); null before Lulus. roundName: the open gelombang the student is in,
-  // else the latest closed one they were in. lulusVia: for web v1.6.10 only (graduation/schema.ts lulusViaEnum).
+  // else the latest closed one they were in.
   graduation: z.object({
     // The wisuda record's id: what the wisuda actions (POST /api/graduation-candidates/actions) take
     recordId: z.string(),
@@ -164,7 +164,6 @@ export const StudentSummary = z.object({
     batalReason: z.string().nullable(),
     waitingBecause: WaitingBecause.nullable(),
     feePaid: z.boolean(),
-    lulusVia: z.enum(lulusViaEnum.enumValues),
   }).nullable(),
 }).openapi('StudentSummary')
 export type StudentSummary = z.infer<typeof StudentSummary>
@@ -239,7 +238,6 @@ export const selectSummaries = (tx: DbOrTx = db) =>
         tidakIkutReason: wisudaStatus.tidakIkutReason,
         batalReason: wisudaRecords.batalReason,
         feePaidAt: wisudaStatus.feePaidAt,
-        lulusVia: wisudaRecords.lulusVia,
         recordId: wisudaRecords.id,
       },
     })
@@ -275,10 +273,10 @@ const view = ({ cohort, cameFromLevel, previous, balanceUpdatedAt, lunasConfirme
     ? { kind: 'lanjut', fromLevel: previous.level, fromStatus: previous.status as 'lulus' | 'naik_program', fromProfileId: previous.id }
     : { kind: cameFromLevel ? 'sebelum_sistem' : 'baru', fromLevel: cameFromLevel, fromStatus: null, fromProfileId: null },
   alumni: alumniStatus ? { status: alumniStatus, since: alumniSince, workplace } : null,
-  graduation: g?.word && g.lulusVia && g.recordId
+  graduation: g?.word && g.recordId
     ? {
       recordId: g.recordId, word: g.word, roundName: g.roundName ?? g.lastRoundName, lastRoundName: g.lastRoundName, reason: g.word === 'batal' ? null : g.tidakIkutReason,
-      batalReason: g.word === 'batal' ? g.batalReason : null, waitingBecause: g.waitingBecause, feePaid: g.feePaidAt !== null, lulusVia: g.lulusVia }
+      batalReason: g.word === 'batal' ? g.batalReason : null, waitingBecause: g.waitingBecause, feePaid: g.feePaidAt !== null }
     : null,
   ojtPartner: ojtPartner?.id ? { id: ojtPartner.id, name: ojtPartner.name } : null,
   supervisor: supervisor?.id ? { id: supervisor.id, name: supervisor.name } : null,

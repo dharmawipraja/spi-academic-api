@@ -7173,13 +7173,6 @@
               },
               "feePaid": {
                 "type": "boolean"
-              },
-              "lulusVia": {
-                "type": "string",
-                "enum": [
-                  "unggah",
-                  "luluskan"
-                ]
               }
             },
             "required": [
@@ -7190,8 +7183,7 @@
               "reason",
               "batalReason",
               "waitingBecause",
-              "feePaid",
-              "lulusVia"
+              "feePaid"
             ]
           }
         },

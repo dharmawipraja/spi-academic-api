@@ -384,7 +384,7 @@ async function driver(plan: Plan, observe: (checkpoint: string, value: unknown) 
         // A Status alumni needs Lulus first
         if (s.alumni) await tx.update(studentProfiles).set({ alumniStatus: 'landbase', alumniSince: '2026-01-15', workplace: 'Hotel A' }).where(eq(studentProfiles.id, id))
         const feePaid = s.kind === 'terdaftar' || s.kind === 'belum_lunas' || s.kind === 'tidak_ikut'
-        const { id: recordId } = firstRow(await tx.insert(wisudaRecords).values({ studentProfileId: id, lulusVia: 'luluskan', feePaidAt: feePaid ? now : null, ...(s.kind === 'batal' && { batalReason: 'Oracle', batalAt: now }) }).returning({ id: wisudaRecords.id }))
+        const { id: recordId } = firstRow(await tx.insert(wisudaRecords).values({ studentProfileId: id, feePaidAt: feePaid ? now : null, ...(s.kind === 'batal' && { batalReason: 'Oracle', batalAt: now }) }).returning({ id: wisudaRecords.id }))
         if (s.kind !== 'batal' && s.kind !== 'outside') await tx.insert(wisudaEntries).values({ roundId: g1, studentProfileId: id, joinedAt: now, tidakIkutReason: s.kind === 'tidak_ikut' ? s.own : null })
         profiles.push(id)
         studentIds.push(studentId)

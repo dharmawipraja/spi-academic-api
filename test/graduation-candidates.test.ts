@@ -29,7 +29,7 @@ test('the Mahasiswa list shows where each student is in wisuda', async () => {
   const c = await makeCandidate({ profileId: a.profileId, roundId: round.id })
   const page = await (await call(app, 'GET', '/api/students', { cookie: await cookieFor(app) })).json()
   const byNim = Object.fromEntries(page.items.map((s: { nim: string; graduation: unknown }) => [s.nim, s.graduation]))
-  expect(byNim).toEqual({ '24FBS1001': { recordId: expect.any(String), word: 'belum_bayar', roundName: 'Gelombang 1 · 2027', lastRoundName: null, reason: null, batalReason: null, waitingBecause: null, feePaid: false, lulusVia: 'luluskan' }, '24FBS1002': null })
+  expect(byNim).toEqual({ '24FBS1001': { recordId: expect.any(String), word: 'belum_bayar', roundName: 'Gelombang 1 · 2027', lastRoundName: null, reason: null, batalReason: null, waitingBecause: null, feePaid: false }, '24FBS1002': null })
   expect(c.studentProfileId).toBe(a.profileId)
 })
 
@@ -38,7 +38,7 @@ test('the Mahasiswa list names the closed gelombang a student sat out and why th
   const s = await makeStudent({ nim: '24FBS1001', jurusan: 'FBS', level: 'd1' })
   await makeCandidate({ profileId: s.profileId, roundId: old.id, outcome: 'tidak_ikut', tidakIkut: 'Sakit' })
   const page = await (await call(app, 'GET', '/api/students', { cookie: await cookieFor(app) })).json()
-  expect(page.items[0].graduation).toEqual({ recordId: expect.any(String), word: 'menunggu', roundName: 'Gelombang 2 · 2026', lastRoundName: 'Gelombang 2 · 2026', reason: 'Sakit', batalReason: null, waitingBecause: 'tidak_ikut', feePaid: false, lulusVia: 'luluskan' })
+  expect(page.items[0].graduation).toEqual({ recordId: expect.any(String), word: 'menunggu', roundName: 'Gelombang 2 · 2026', lastRoundName: 'Gelombang 2 · 2026', reason: 'Sakit', batalReason: null, waitingBecause: 'tidak_ikut', feePaid: false })
 })
 
 test('the student page names the reason for Tidak ikut, and staff (not the portal) see the Batal reason', async () => {
