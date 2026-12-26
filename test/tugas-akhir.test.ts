@@ -153,6 +153,16 @@ test('tugas akhir graders: staff pick the pembimbing and the penguji on a D3, ev
     { exam: 'tugas_akhir', role: 'pembimbing', ...pbs(null) }, { exam: 'tugas_akhir', role: 'pembimbing', tugasAkhirId: ta.id, ...pbs(70) }])
 })
 
+test('taking out the last grader keeps an uploaded tugas akhir', async () => {
+  const s = await backWithLaporan()
+  expect((await send(s.profileId)).status).toBe(200)
+  const uploaded = defined(await taOf(s.profileId))
+  expect((await nilai(s.profileId, { role: 'pembimbing', dosenId: (await makeDosen()).id })).status).toBe(200)
+  expect((await nilai(s.profileId, { role: 'pembimbing', dosenId: null })).status).toBe(200)
+  expect(await gradesOf(uploaded.id)).toEqual([])
+  expect(await taOf(s.profileId)).toMatchObject({ id: uploaded.id, driveId: uploaded.driveId })
+})
+
 test('a tugas akhir grader saves their own parts on the dosen page; the magang\'s pembimbing and other dosen are not found', async () => {
   const s = await backWithLaporan()
   expect((await send(s.profileId)).status).toBe(200)
@@ -180,6 +190,8 @@ test('locked once Lulus: only the file is replaced', async () => {
   const locked = await nilai(s.profileId, { role: 'penguji_1', scores: pgs(70) })
   expect([locked.status, (await locked.json()).error]).toEqual([409, { code: 'NILAI_TERKUNCI', message: 'Sudah Lulus, jadi nilai tugas akhir dan dosen penilainya tidak diubah lagi. Urungkan lulus dulu bila salah.' }])
   expect(await error(await nilai(s.profileId, { role: 'penguji_2', dosenId: (await makeDosen()).id }))).toEqual([409, 'NILAI_TERKUNCI'])
+  // Lulus is said before someone who is no dosen
+  expect(await error(await nilai(s.profileId, { role: 'penguji_2', dosenId: s.userId }))).toEqual([409, 'NILAI_TERKUNCI'])
   expect(await error(await call(app, 'PATCH', '/api/me/nilai', { cookie: await loginAs(app, penguji), json: { studentProfileId: s.profileId, exam: 'tugas_akhir', scores: pgs(70) } }))).toEqual([409, 'NILAI_TERKUNCI'])
   expect(await error(await post('/api/magang/tugas-akhir/undo', { studentProfileId: s.profileId }))).toEqual([409, 'NOT_STUDYING'])
   expect(await (await send(s.profileId)).json()).toEqual({ outcome: 'ganti_file' })

@@ -4,7 +4,7 @@ import { db } from '../../db/client.ts'
 import type { DbOrTx } from '../../db/client.ts'
 import { AppError } from '../../lib/errors.ts'
 import { hasTugasAkhir } from '../../types.ts'
-import type { Actor } from '../../types.ts'
+import type { Actor, Level } from '../../types.ts'
 import { recordAudit } from '../audit/service.ts'
 import { users } from '../auth/schema.ts'
 import { lockRounds } from '../graduation/rounds.ts'
@@ -179,18 +179,48 @@ const pick = (o: Record<string, unknown>, keys: string[]) => Object.fromEntries(
 // A role's aspects, out of all eight
 const pickAspects = <T>(o: Record<Aspect, T>, role: GraderRole): Partial<Record<Aspect, T>> => Object.fromEntries(aspectsOf(role).map((a) => [a, o[a]]))
 
+// What a save asks of its exam: the entry, the dosen it picks (if any), and whether it fills an aspect
+type ExamSave = { id: string; level: Level; dosenId: string | null | undefined; writesParts: boolean }
+
+/**
+ * The magang whose ujian laporan a save is for: the entry's counted one (countedMagang), which must have ended Kembali; its
+ * aspects need the laporan. Locked once the entry is Lulus or Naik program, or a carried magang's own entry is Lulus;
+ * Urungkan lulus opens it again.
+ */
+async function ujianLaporanFor(tx: DbOrTx, s: ExamSave) {
+  const m = await countedMagang(tx, s.id)
+  const locked = await ujianLaporanLock(tx, s.id, m, true)
+  if (locked) throw conflict('NILAI_TERKUNCI', locked)
+  if (!m || m.endedAs !== 'kembali') {
+    throw conflict('MAGANG_BELUM_KEMBALI', m && !m.endedAs
+      ? 'Masih magang. Catat Kembali dari tempat magang dulu, lalu isi nilainya.'
+      : 'Belum ada magang yang selesai (Kembali dari tempat magang), jadi belum ada nilai untuk diisi.')
+  }
+  if (s.dosenId) await assertLecturer(tx, s.dosenId)
+  if (s.writesParts && !m.laporanDriveId) throw conflict('LAPORAN_BELUM_ADA', 'Laporan akhirnya belum diterima. Unggah laporan akhir dulu, lalu isi nilai ujian laporan magang.')
+  return m
+}
+
+/** The D3 entry's tugas akhir a save is for, undefined while it has no row; its aspects need the document. Locked once the entry is Lulus or Naik program. */
+async function tugasAkhirFor(tx: DbOrTx, s: ExamSave) {
+  if (!hasTugasAkhir(s.level)) throw conflict('TUGAS_AKHIR_TIDAK_ADA', `Program ${s.level.toUpperCase()} tidak punya tugas akhir.`)
+  const { status } = await currentPeriod(tx, s.id)
+  if (status === 'lulus') throw conflict('NILAI_TERKUNCI', 'Sudah Lulus, jadi nilai tugas akhir dan dosen penilainya tidak diubah lagi. Urungkan lulus dulu bila salah.')
+  if (status === 'naik_program') throw conflict('NILAI_TERKUNCI', 'Sudah Naik program. Isi nilai di data programnya yang baru.')
+  if (s.dosenId) await assertLecturer(tx, s.dosenId)
+  const [ta] = await tx.select().from(tugasAkhir).where(eq(tugasAkhir.studentProfileId, s.id))
+  if (s.writesParts && !ta?.driveId) throw conflict('TUGAS_AKHIR_BELUM_ADA', 'Tugas akhirnya belum diunggah. Unggah tugas akhir dulu, lalu isi nilainya.')
+  return ta
+}
+
 /**
  * Simpan nilai of one grader of one exam inside the caller's transaction, which holds the rounds lock; every refusal comes
- * before a write. The ujian laporan is on the entry's counted magang (countedMagang), which must have ended Kembali;
- * its aspects need the laporan. The tugas akhir is the D3 entry's own; its aspects need the document. A grader fills only
- * their role's aspects (ASPEK_SALAH). Aspects need the grader's dosen, and the three graders of one exam are different
- * people (the ujian laporan pembimbing is the magang's dosen pembimbing). A new dosen clears the aspects the last one
- * entered. Locked once the entry is Lulus or Naik program, or a carried magang's own entry is Lulus; Urungkan lulus opens it again.
- * It doesn't read the nilai back: the import saves many rows while every other save waits, and needs no answer per row.
- */
-/**
- * keepFilled (the import, SAK-97): a new dosen over filled nilai is refused unless the input fills every aspect of the
- * role, since a new dosen's nilai start empty. Isi nilai warns instead and goes on.
+ * before a write. Whether the exam takes nilai at all: ujianLaporanFor, tugasAkhirFor. A grader fills only their role's
+ * aspects (ASPEK_SALAH). Aspects need the grader's dosen, and the three graders of one exam are different people (the
+ * ujian laporan pembimbing is the magang's dosen pembimbing). A new dosen clears the aspects the last one entered;
+ * keepFilled (the import, SAK-97) refuses that unless the input fills every aspect of the role, where Isi nilai warns and
+ * goes on. It doesn't read the nilai back: the import saves many rows while every other save waits, and needs no answer
+ * per row.
  */
 export async function applyGrade(tx: DbOrTx, input: GradeBody, actor: Actor, opts: { keepFilled?: boolean } = {}): Promise<void> {
   const { studentProfileId: id, exam, role } = input
@@ -204,36 +234,12 @@ export async function applyGrade(tx: DbOrTx, input: GradeBody, actor: Actor, opt
     throw new AppError(422, 'ASPEK_SALAH', `${ASPECT_LABELS[wrong]} diisi oleh ${owner}, bukan ${ROLE_LABELS[role]}.`)
   }
   const isUjian = exam === 'ujian_laporan'
-  const writesParts = own.some((a) => input.scores?.[a] != null)
-  let parent: { magangId: string } | { tugasAkhirId: string } | null
-  let pembimbingId: string | null = null
-  let ta: typeof tugasAkhir.$inferSelect | undefined
-  if (isUjian) {
-    const m = await countedMagang(tx, id)
-    const locked = await ujianLaporanLock(tx, id, m, true)
-    if (locked) throw conflict('NILAI_TERKUNCI', locked)
-    if (!m || m.endedAs !== 'kembali') {
-      throw conflict('MAGANG_BELUM_KEMBALI', m && !m.endedAs
-        ? 'Masih magang. Catat Kembali dari tempat magang dulu, lalu isi nilainya.'
-        : 'Belum ada magang yang selesai (Kembali dari tempat magang), jadi belum ada nilai untuk diisi.')
-    }
-    if (input.dosenId) await assertLecturer(tx, input.dosenId)
-    if (writesParts && !m.laporanDriveId) throw conflict('LAPORAN_BELUM_ADA', 'Laporan akhirnya belum diterima. Unggah laporan akhir dulu, lalu isi nilai ujian laporan magang.')
-    parent = { magangId: m.id }
-    pembimbingId = m.supervisorId
-  } else {
-    if (!hasTugasAkhir(entry.level)) throw conflict('TUGAS_AKHIR_TIDAK_ADA', `Program ${entry.level.toUpperCase()} tidak punya tugas akhir.`)
-    const { status } = await currentPeriod(tx, id)
-    if (status === 'lulus') throw conflict('NILAI_TERKUNCI', 'Sudah Lulus, jadi nilai tugas akhir dan dosen penilainya tidak diubah lagi. Urungkan lulus dulu bila salah.')
-    if (status === 'naik_program') throw conflict('NILAI_TERKUNCI', 'Sudah Naik program. Isi nilai di data programnya yang baru.')
-    if (input.dosenId) await assertLecturer(tx, input.dosenId)
-    ;[ta] = await tx.select().from(tugasAkhir).where(eq(tugasAkhir.studentProfileId, id))
-    if (writesParts && !ta?.driveId) throw conflict('TUGAS_AKHIR_BELUM_ADA', 'Tugas akhirnya belum diunggah. Unggah tugas akhir dulu, lalu isi nilainya.')
-    parent = ta ? { tugasAkhirId: ta.id } : null
-  }
+  const forExam: ExamSave = { id, level: entry.level, dosenId: input.dosenId, writesParts: own.some((a) => input.scores?.[a] != null) }
+  const m = isUjian ? await ujianLaporanFor(tx, forExam) : undefined
+  const ta = isUjian ? undefined : await tugasAkhirFor(tx, forExam)
+  let target: ExamTarget | undefined = m ? { exam: 'ujian_laporan', magangId: m.id } : ta && { exam: 'tugas_akhir', tugasAkhirId: ta.id }
 
-  const fk = isUjian ? examGrades.magangId : examGrades.tugasAkhirId
-  const rows = parent ? await tx.select().from(examGrades).where(eq(fk, 'magangId' in parent ? parent.magangId : parent.tugasAkhirId)) : []
+  const rows = target ? await tx.select().from(examGrades).where(targetWhere(target)) : []
   const row = rows.find((r) => r.role === role)
   // The ujian laporan pembimbing is the magang's dosen pembimbing, never stored on the row
   const ownDosen = !(isUjian && role === 'pembimbing')
@@ -253,7 +259,7 @@ export async function applyGrade(tx: DbOrTx, input: GradeBody, actor: Actor, opt
     throw conflict('PENGUJI_BELUM_ADA', `Pilih dosen ${ROLE_LABELS[role]} dulu, lalu isi nilainya.`)
   }
   if (dosenId && dosenId !== before.dosenId) {
-    const other = rows.find((r) => r.role !== role && r.dosenId === dosenId)?.role ?? (dosenId === pembimbingId ? 'pembimbing' : null)
+    const other = rows.find((r) => r.role !== role && r.dosenId === dosenId)?.role ?? (dosenId === m?.supervisorId ? 'pembimbing' : null)
     if (other) throw conflict('DOSEN_SAMA', `Dosen ini sudah menjadi ${ROLE_LABELS[other]} ${EXAM_NAMES[exam]}. Ketiga dosen penilainya harus orang yang berbeda. Pilih dosen lain, atau ganti dosen itu dulu lewat Isi nilai.`)
   }
 
@@ -265,12 +271,11 @@ export async function applyGrade(tx: DbOrTx, input: GradeBody, actor: Actor, opt
   if (!keys.length) return
   const now = new Date()
   // A grader picked before the document is in needs the tugas akhir row; the entry lock keeps it from coming or going
-  if (!parent) parent = { tugasAkhirId: firstRow(await tx.insert(tugasAkhir).values({ studentProfileId: id }).returning({ id: tugasAkhir.id })).id }
-  const target = parent
+  target ??= { exam: 'tugas_akhir', tugasAkhirId: firstRow(await tx.insert(tugasAkhir).values({ studentProfileId: id }).returning({ id: tugasAkhir.id })).id }
   if (changed.some((a) => parts[a] !== null)) {
     // The exam's weights, all eight, frozen at its first saved aspect
     const table = isUjian ? magang : tugasAkhir
-    await tx.update(table).set(FROZEN_WEIGHTS).where(and(eq(table.id, 'magangId' in target ? target.magangId : target.tugasAkhirId), isNull(table.weightFormat)))
+    await tx.update(table).set(FROZEN_WEIGHTS).where(and(eq(table.id, target.exam === 'ujian_laporan' ? target.magangId : target.tugasAkhirId), isNull(table.weightFormat)))
   }
   const values = {
     dosenId, ...Object.fromEntries(own.map((a) => [aspectScoreKey(a), parts[a]?.toString() ?? null])),
@@ -282,10 +287,10 @@ export async function applyGrade(tx: DbOrTx, input: GradeBody, actor: Actor, opt
     if (row) await tx.delete(examGrades).where(eq(examGrades.id, row.id))
     if (ta && !ta.driveId && rows.length <= 1) await tx.delete(tugasAkhir).where(eq(tugasAkhir.id, ta.id))
   } else if (row) await tx.update(examGrades).set({ ...values, updatedAt: now }).where(eq(examGrades.id, row.id))
-  else await tx.insert(examGrades).values({ exam, role, ...target, ...values })
+  else await tx.insert(examGrades).values({ role, ...target, ...values })
   await recordAudit({
     actorId: actor.id, action: isUjian ? 'magang.nilai_saved' : 'tugas_akhir.nilai_saved', entityType: 'student', entityId: id,
-    before: { exam, role, ...pick(before, keys) }, after: { exam, role, ...target, ...pick(after, keys) }, ip: actor.ip,
+    before: { exam, role, ...pick(before, keys) }, after: { role, ...target, ...pick(after, keys) }, ip: actor.ip,
   }, tx)
 }
 

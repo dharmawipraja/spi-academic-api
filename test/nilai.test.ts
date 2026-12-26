@@ -77,10 +77,21 @@ test('parts need the magang ended Kembali and the laporan in, and a penguji pick
   expect(await error(await save(training.profileId, { role: 'penguji_1', dosenId: (await makeDosen()).id }))).toEqual([409, 'MAGANG_BELUM_KEMBALI'])
   const never = await makeStudent({ nim: '24FBS1002', jurusan: 'FBS', level: 'd1' })
   expect(await error(await save(never.profileId, { role: 'penguji_1', dosenId: (await makeDosen()).id }))).toEqual([409, 'MAGANG_BELUM_KEMBALI'])
+  // A magang that ended Berhenti has no ujian: only Kembali counts
+  const stopped = await makeStudent({ nim: '24FBS1005', jurusan: 'FBS', level: 'd1', status: 'training', statusSince: '2026-02-01', ojtPartnerId: (await makePartner()).id, supervisorId: (await makeDosen()).id })
+  expect((await call(app, 'POST', '/api/students/bulk-status', { cookie: await cookieFor(app), json: { target: { ids: [stopped.profileId] }, status: 'cuti', reason: 'Sakit' } })).status).toBe(200)
+  expect((await magangOf(stopped.profileId)).endedAs).toBe('berhenti')
+  const berhenti = await save(stopped.profileId, { role: 'penguji_1', dosenId: (await makeDosen()).id })
+  expect([berhenti.status, (await berhenti.json()).error]).toEqual([409, { code: 'MAGANG_BELUM_KEMBALI', message: 'Belum ada magang yang selesai (Kembali dari tempat magang), jadi belum ada nilai untuk diisi.' }])
+  // Lulus is said first, also for one with no magang here
+  const alumni = await makeStudent({ nim: '24FBS1006', jurusan: 'FBS', level: 'd1', status: 'lulus' })
+  expect(await error(await save(alumni.profileId, { role: 'penguji_1', dosenId: (await makeDosen()).id }))).toEqual([409, 'NILAI_TERKUNCI'])
 
   const back = await returned('24FBS1003')
   const noLaporan = await save(back.profileId, { role: 'pembimbing', scores: { format: 80 } })
   expect([noLaporan.status, (await noLaporan.json()).error]).toEqual([409, { code: 'LAPORAN_BELUM_ADA', message: 'Laporan akhirnya belum diterima. Unggah laporan akhir dulu, lalu isi nilai ujian laporan magang.' }])
+  // Someone who is no dosen is said before the missing laporan
+  expect(await error(await save(back.profileId, { role: 'penguji_1', dosenId: never.userId, scores: pg(80) }))).toEqual([400, 'NOT_A_LECTURER'])
 
   const s = await withLaporan('24FBS1004')
   const noPenguji = await save(s.profileId, { role: 'penguji_2', scores: { materi: 70 } })
@@ -648,6 +659,22 @@ test('a magang carried from a Lulus D2 stays locked on its D3: staff and the D2-
   const listed = await call(app, 'GET', '/api/me/nilai-students', { cookie: await loginAs(app, pembimbing) })
   expect((await listed.json()).items).toEqual([])
   expect((await studentNilaiOf(db, d3)).ujianLaporanLocked).toBe(locked.message)
+})
+
+test('Simpan nilai on a D3 waits while its D2, whose magang it grades, is being made Lulus, and is then refused', async () => {
+  const { d2, d3 } = await d2ToD3()
+  let pending: Promise<Response> | undefined
+  let settled = false
+  await ownerDb.transaction(async (tx) => {
+    // The entry's row, as Luluskan holds it
+    await tx.execute(sql`select 1 from student_profiles where id = ${d2} for no key update`)
+    pending = save(d3, { role: 'pembimbing', scores: pb(60) }).finally(() => { settled = true })
+    await new Promise((done) => setTimeout(done, 300))
+    expect(settled).toBe(false)
+    await tx.execute(sql`update status_periods set status = 'lulus' where student_profile_id = ${d2} and status = 'naik_program'`)
+  })
+  expect(await error(await pending!)).toEqual([409, 'NILAI_TERKUNCI'])
+  expect(await gradesOf((await magangOf(d2)).id)).toEqual([])
 })
 
 // SAK-97: a new dosen fills the aspects themselves, so naming one in the import would empty the last one's nilai. The
