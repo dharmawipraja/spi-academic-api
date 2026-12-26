@@ -6,6 +6,7 @@ import { eq, sql } from 'drizzle-orm'
 import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
 import { auditLogs } from '../src/modules/audit/schema.ts'
+import { countingQueries } from '../src/lib/query-count.ts'
 import { writeTemplate } from '../src/lib/spreadsheet.ts'
 import { studentNilaiOf } from '../src/modules/magang/grades.ts'
 import { NILAI_COLUMNS } from '../src/modules/magang/nilai-import.ts'
@@ -519,6 +520,21 @@ test('the nilai import: a row per grader, the dosen by name; every row is checke
   expect((await nilai(back.profileId)).graders[1]).toMatchObject({ dosen: { id: sari.id }, scores: pg(null) })
   // Each row that changed something is audited as a Simpan nilai: b's own save, then a's three, b's and back's
   expect(await nilaiLogs()).toHaveLength(6)
+})
+
+// Every save of nilai, a laporan or a Lulus waits for the import's lock, so what it asks per row is how long they wait
+test('the nilai import runs at most 9 queries a row: it does not read back the nilai it saved', async () => {
+  await makeDosen({ name: 'Ibu Made Sari' })
+  for (const n of [1, 2, 3, 4]) await withLaporan(`24FBS100${n}`)
+  const cookie = await cookieFor(app)
+  const queriesFor = async (students: number[]) => {
+    const file = await sheetFile([HEAD, ...students.flatMap((n) => [[`24FBS100${n}`, 'D1', UL, 'Pembimbing', null, ...PB('80')], [`24FBS100${n}`, 'D1', UL, 'Penguji 1', 'Ibu Made Sari', ...PG('80')]])])
+    const { result, queries } = await countingQueries(() => upload(app, '/api/magang/nilai/import', { cookie, file }))
+    expect(await result.json()).toEqual({ imported: students.length * 2 })
+    return queries
+  }
+  const [two, six] = [await queriesFor([1]), await queriesFor([2, 3, 4])]
+  expect((six - two) / 4).toBeLessThanOrEqual(9)
 })
 
 test('the nilai template downloads with its columns, and only Staf Akademik imports', async () => {

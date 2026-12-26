@@ -186,12 +186,13 @@ const pickAspects = <T>(o: Record<Aspect, T>, role: GraderRole): Partial<Record<
  * their role's aspects (ASPEK_SALAH). Aspects need the grader's dosen, and the three graders of one exam are different
  * people (the ujian laporan pembimbing is the magang's dosen pembimbing). A new dosen clears the aspects the last one
  * entered. Locked once the entry is Lulus or Naik program, or a carried magang's own entry is Lulus; Urungkan lulus opens it again.
+ * It doesn't read the nilai back: the import saves many rows while every other save waits, and needs no answer per row.
  */
 /**
  * keepFilled (the import, SAK-97): a new dosen over filled nilai is refused unless the input fills every aspect of the
  * role, since a new dosen's nilai start empty. Isi nilai warns instead and goes on.
  */
-export async function applyGrade(tx: DbOrTx, input: GradeBody, actor: Actor, opts: { keepFilled?: boolean } = {}): Promise<StudentNilai> {
+export async function applyGrade(tx: DbOrTx, input: GradeBody, actor: Actor, opts: { keepFilled?: boolean } = {}): Promise<void> {
   const { studentProfileId: id, exam, role } = input
   const [entry] = await tx.select({ level: studentProfiles.level }).from(studentProfiles).where(eq(studentProfiles.id, id)).for('no key update')
   if (!entry) throw studentNotFound()
@@ -261,7 +262,7 @@ export async function applyGrade(tx: DbOrTx, input: GradeBody, actor: Actor, opt
   const stale = changed.find((a) => input.before?.[a] !== undefined && input.before[a] !== before[a])
   if (stale) throw conflict('NILAI_BERUBAH', `Nilai ${ASPECT_LABELS[stale]} ${ROLE_LABELS[role]} baru diubah orang lain (sekarang ${before[stale] ?? 'kosong'}). Periksa nilainya, lalu simpan lagi. Tidak ada yang disimpan.`)
   const keys = [...(dosenId !== before.dosenId ? ['dosenId'] : []), ...changed]
-  if (!keys.length) return studentNilaiOf(tx, id)
+  if (!keys.length) return
   const now = new Date()
   // A grader picked before the document is in needs the tugas akhir row; the entry lock keeps it from coming or going
   if (!parent) parent = { tugasAkhirId: firstRow(await tx.insert(tugasAkhir).values({ studentProfileId: id }).returning({ id: tugasAkhir.id })).id }
@@ -286,7 +287,6 @@ export async function applyGrade(tx: DbOrTx, input: GradeBody, actor: Actor, opt
     actorId: actor.id, action: isUjian ? 'magang.nilai_saved' : 'tugas_akhir.nilai_saved', entityType: 'student', entityId: id,
     before: { exam, role, ...pick(before, keys) }, after: { exam, role, ...target, ...pick(after, keys) }, ip: actor.ip,
   }, tx)
-  return studentNilaiOf(tx, id)
 }
 
 const targetWhere = (target: ExamTarget) => target.exam === 'ujian_laporan' ? eq(examGrades.magangId, target.magangId) : eq(examGrades.tugasAkhirId, target.tugasAkhirId)
@@ -332,7 +332,8 @@ export async function saveGrade(input: GradeBody, actor: Actor): Promise<Student
   try {
     return await db.transaction(async (tx) => {
       await lockRounds(tx)
-      return applyGrade(tx, input, actor)
+      await applyGrade(tx, input, actor)
+      return studentNilaiOf(tx, input.studentProfileId)
     })
   } catch (err) {
     throw mapPgError(err)
@@ -367,7 +368,8 @@ export async function saveDosenGrade(input: DosenGradeBody, actor: Actor, dosenI
       const [entry] = await tx.select({ id: studentProfiles.id }).from(studentProfiles).where(eq(studentProfiles.id, id)).for('no key update')
       const role = entry && await roleOf(tx, id, exam, dosenId)
       if (!role) throw studentNotFound()
-      const nilai = await applyGrade(tx, { studentProfileId: id, exam, role, scores, before }, actor)
+      await applyGrade(tx, { studentProfileId: id, exam, role, scores, before }, actor)
+      const nilai = await studentNilaiOf(tx, id)
       const e = (exam === 'ujian_laporan' ? nilai.ujianLaporan : nilai.tugasAkhir)!
       const own = e.graders.find((g) => g.role === role)!
       return { role, weights: role === 'pembimbing' ? e.weights.pembimbing : e.weights.penguji, scores: own.scores, result: own.result, average: e.average, done: e.done }
