@@ -122,7 +122,7 @@ test('only a PDF for a known partner is uploaded, and Drive being down changes n
 
 test('Staf Akademik and dosen get the partner names for the Tempat magang picker, and nothing about the MoU', async () => {
   const cookie = await cookieFor(app)
-  const hotel = await add(cookie)
+  const hotel = await add(cookie, { ...mulia, endDate: '2099-12-31' })
   const resto = await add(cookie, { name: 'Bebek Tepi Sawah', type: 'restaurant', startDate: '2026-03-01', endDate: '2026-03-01' })
   for (const role of ['staf_akademik', 'dosen'] as const) {
     const page = await (await call(app, 'GET', '/api/partners/options?pageSize=100', { cookie: await cookieFor(app, role) })).json()

@@ -4,7 +4,7 @@ import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
 import { auditLogs } from '../src/modules/audit/schema.ts'
 import { classMeetings, classOfferings, enrollments } from '../src/modules/offerings/schema.ts'
-import { call, cookieFor, createUser, jurusanId, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makeStudent, makeTerm, readXlsx, upload } from './helpers.ts'
+import { call, cookieFor, createUser, jurusanId, loginAs, makeCohort, makeCourse, makeDosen, makePackage, makeStudent, makeTerm, readXlsx, runsToday, upload } from './helpers.ts'
 import { curriculumPackageCourses, curriculumPackages } from '../src/modules/curriculum/schema.ts'
 import { firstRow } from '../src/lib/rows.ts'
 import { defined } from '../src/lib/test-support.ts'
@@ -118,6 +118,7 @@ test('a class\'s students are in NIM order on every page and in every file, what
 
 test('a student whose row now counts for their later program is not marked as gone in the download', async () => {
   const { staf, term, o, mk, kelas } = await setup()
+  await runsToday(term.id) // the later program begins by the database's clock, which isn't held
   const s = await makeStudent({ cohortId: kelas.id, nim: '26FBS1001', name: 'Ayu', level: 'd1' })
   await db.insert(enrollments).values({ studentProfileId: s.profileId, offeringId: o.id, termId: term.id, courseId: mk.id, source: 'generated' })
   const lanjut = await call(app, 'POST', `/api/students/${s.profileId}/continue`, { cookie: staf, json: { level: 'd2', jurusanId: await jurusanId('FBS'), intakeYear: 2026, angkatan: 26, cohortId: kelas.id } })

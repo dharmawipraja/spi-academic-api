@@ -237,6 +237,11 @@ export async function makeTerm(opts: { academicYear?: number; kind?: 'ganjil' | 
   return firstRow(await db.insert(terms).values({ academicYear, kind, isActive: opts.isActive ?? false, ...usualTermDates(academicYear, kind), closedAt: opts.closed ? new Date() : null, startedAt }).returning({ id: terms.id }))
 }
 
+// The term runs from 60 days ago to 60 days ahead by the database's clock. For a test on what happens while a semester
+// runs: on the usual days of its year it would pass in those months only.
+export const runsToday = (termId: string) => ownerDb.execute(sql`update terms set starts_on = (now() at time zone 'Asia/Makassar')::date - 60,
+  ends_on = (now() at time zone 'Asia/Makassar')::date + 60 where id = ${termId}`)
+
 export async function makePackage(opts: { jurusan?: string; level?: Level; semester: number; courseIds: string[] }): Promise<{ id: string }> {
   const row = firstRow(await db.insert(curriculumPackages).values({ jurusanId: await jurusanId(opts.jurusan ?? 'FBS'), level: opts.level ?? 'd2', semester: opts.semester }).returning({ id: curriculumPackages.id }))
   if (opts.courseIds.length) await db.insert(curriculumPackageCourses).values(opts.courseIds.map((courseId) => ({ packageId: row.id, courseId })))

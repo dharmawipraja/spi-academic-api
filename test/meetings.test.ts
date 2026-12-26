@@ -1,5 +1,5 @@
 import { and, asc, eq, sql } from 'drizzle-orm'
-import { expect, test, vi } from 'vitest'
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
 import { auditLogs } from '../src/modules/audit/schema.ts'
@@ -8,7 +8,7 @@ import { expectedMeetings, listMeetings, meetingsBetween, syncMeetings } from '.
 import { classMeetings, classOfferings, deletedMeetings, enrollments, meetingAttendance, meetingLecturers, offeringLecturers, offeringSlots } from '../src/modules/offerings/schema.ts'
 import { rooms } from '../src/modules/rooms/schema.ts'
 import { terms } from '../src/modules/terms/schema.ts'
-import { witaDate, witaTime } from '../src/lib/time.ts'
+import { witaDate } from '../src/lib/time.ts'
 import { call, cookieFor, createUser, makeCohort, makeCourse, makeDosen, makeStudent, makeTerm, ownerDb, statusAndCode } from './helpers.ts'
 import { firstRow } from '../src/lib/rows.ts'
 import { defined } from '../src/lib/test-support.ts'
@@ -34,9 +34,15 @@ test('a meeting needs an end after its start and a reason when cancelled', async
   await expect(insert('10:00', 'Nyepi')).resolves.toBeDefined()
 })
 
-// A ganjil 2027 term runs 2027-08-01 to 2028-01-31: 27 Mondays (2027-08-02 to 2028-01-31), 26 Wednesdays. Real today is
-// before it, so API calls see every meeting as future; syncMeetings with a `today` of 2027-10-15 plays mid-semester
-// (11 Mondays and 11 Wednesdays on or before it).
+// A ganjil 2027 term runs 2027-08-01 to 2028-01-31: 27 Mondays (2027-08-02 to 2028-01-31), 26 Wednesdays. The clock (Date
+// only; timers and the database keep theirs) is held before it, so API calls see every meeting as future; syncMeetings with
+// a `today` of 2027-10-15 plays mid-semester (11 Mondays and 11 Wednesdays on or before it).
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-11-21T12:00:00+08:00') })
+})
+afterEach(() => {
+  vi.useRealTimers()
+})
 const MID = '2027-10-15'
 const SENIN = { day: 1, startsAt: '08:00', endsAt: '10:00', roomId: null }
 
@@ -461,8 +467,7 @@ test('Batal dibatalkan and Kembalikan ke jadwal refuse to put a meeting on top o
   expect((await call(app, 'POST', `/api/class-meetings/${m.id}/reset`, { cookie })).status).toBe(200)
 })
 
-// Skipped in the last minutes of a WITA day, when no later start time is left today
-test.skipIf(witaTime(new Date()) >= '23:50')('a dosen pengganti on a meeting later today can\'t be switched off before it starts (audit 2026-12-09)', async () => {
+test('a dosen pengganti on a meeting later today can\'t be switched off before it starts (audit 2026-12-09)', async () => {
   const { patch, m } = await firstMeeting()
   const andi = await makeDosen({ name: 'Pak Andi' })
   await patch({ lecturerIds: [andi.id] })
@@ -762,7 +767,7 @@ test('a running semester end can not move before a meeting already gone by, unti
 })
 
 // SAK-81: Pulihkan holds a meeting later today that hasn't started as still to come, as the switch-off check does
-test.skipIf(witaTime(new Date()) >= '23:50')('Pulihkan drops a switched-off dosen pengganti from a meeting later today that has not started', async () => {
+test('Pulihkan drops a switched-off dosen pengganti from a meeting later today that has not started', async () => {
   const { id, patch, cookie, m } = await firstMeeting()
   const andi = await makeDosen({ name: 'Pak Andi' })
   await patch({ lecturerIds: [andi.id] })

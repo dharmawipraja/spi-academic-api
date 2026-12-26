@@ -18,10 +18,11 @@ const create = async (json: object = body) => call(app, 'POST', '/api/graduation
 const patch = async (id: string, json: object) => call(app, 'PATCH', `/api/graduation-rounds/${id}`, { cookie: await cookieFor(app), json })
 
 test('staff create a round; the date and location can wait', async () => {
-  const res = await create()
+  const open = { ...body, registrationClosesOn: '2099-03-31' }
+  const res = await create(open)
   expect(res.status).toBe(201)
   const round = await res.json()
-  expect(round).toMatchObject({ ...body, closedAt: null, phase: 'pendaftaran_dibuka', kasirSyncedAt: null,
+  expect(round).toMatchObject({ ...open, closedAt: null, phase: 'pendaftaran_dibuka', kasirSyncedAt: null,
     counts: { belum_bayar: 0, belum_lunas: 0, terdaftar: 0, tidak_ikut: 0, menunggu: 0, sudah_diwisuda: 0, batal: 0, tidak_hadir: 0 } })
   const log = firstRow(await db.select().from(auditLogs).where(eq(auditLogs.action, 'graduation.round_created')))
   expect(log.entityId).toBe(round.id)

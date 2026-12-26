@@ -1277,12 +1277,14 @@ test('the supervisor filter ignores ended magang', async () => {
   expect((await (await post('/api/magang/return', { target: { filter: { supervisor: [dosen.id] } }, on: '2026-10-21' }, cookie)).json()).changedIds).toEqual([running.profileId])
 })
 
+const monthsAgo = (n: number) => { const d = new Date(); d.setUTCMonth(d.getUTCMonth() - n); return witaDate(d) }
+
 test('each Magang tab counts what it lists when clicked: Dosen pembimbing and lama6 only on Sedang magang, Nilai only after Kembali (SAK-38)', async () => {
   const { hotel, dosen } = await setup()
-  const placed = { ...fbs, status: 'training' as const, statusSince: '2026-09-01', ojtPartnerId: hotel.id, supervisorId: dosen.id }
+  const placed = { ...fbs, status: 'training' as const, statusSince: monthsAgo(2), ojtPartnerId: hotel.id, supervisorId: dosen.id }
   await makeStudent({ nim: '26FBS1001', ...placed })
   const returned = await makeStudent({ nim: '26FBS1002', ...placed })
-  await back([returned.profileId], '2026-10-20')
+  await back([returned.profileId], monthsAgo(1))
   await makeStudent({ nim: '26FBS1003', ...fbs })
   const cookie = await cookieFor(app)
   const tabs = async (query: string) => Object.fromEntries(((await studentView(app, query, cookie)).facets.magang as { value: string; count: number }[]).map((f) => [f.value, f.count]))
@@ -1298,7 +1300,6 @@ test('the partner, kelas, angkatan and lama6 filters narrow the list', async () 
   const { hotel: a, dosen } = await setup()
   const b = await makePartner('Hotel B')
   const kelas = await makeCohort({ jurusan: 'FBS', level: 'd1', intakeYear: 2026, label: 'A' })
-  const monthsAgo = (n: number) => { const d = new Date(); d.setUTCMonth(d.getUTCMonth() - n); return witaDate(d) }
   const placed = { ojtPartnerId: a.id, supervisorId: dosen.id }
   const long = await makeStudent({ nim: '26FBS1001', cohortId: kelas.id, statusSince: '2025-01-01' })
   const recent = await makeStudent({ nim: '26FBS1002', ...fbs, intakeYear: 2025, statusSince: '2025-01-01' })

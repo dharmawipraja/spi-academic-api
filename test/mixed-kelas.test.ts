@@ -9,9 +9,8 @@ import { courses } from '../src/modules/courses/schema.ts'
 import { cohortMemberships, statusPeriods } from '../src/modules/students/schema.ts'
 import { removeLatestPeriod } from '../src/modules/students/periods.ts'
 import { courseGaps } from '../src/modules/offerings/nilai-math.ts'
-import { terms } from '../src/modules/terms/schema.ts'
 import { witaDate } from '../src/lib/time.ts'
-import { call, cookieFor, jurusanId, loginAs, makeCohort, makeCourse, makePackage, makeStudent, makeTerm, ownerDb, setStatus, studentView, brokenRules } from './helpers.ts'
+import { call, cookieFor, jurusanId, loginAs, makeCohort, makeCourse, makePackage, makeStudent, makeTerm, ownerDb, runsToday, setStatus, studentView, brokenRules } from './helpers.ts'
 import { firstRow } from '../src/lib/rows.ts'
 import { defined } from '../src/lib/test-support.ts'
 
@@ -28,6 +27,7 @@ const codesOf = async (profileId: string) => (await db.select({ code: courses.co
 async function mixed() {
   const kelas = await makeCohort({ code: 'FBS-26A', intakeYear: 2026 })
   const term = await makeTerm({ academicYear: 2026, kind: 'ganjil', isActive: true })
+  await runsToday(term.id)
   const d1 = await makeStudent({ cohortId: kelas.id, level: 'd1', nim: '26FBS1001' })
   const d3 = await makeStudent({ cohortId: kelas.id, level: 'd3', nim: '26FBS3001' })
   return { kelas, term, d1, d3, cookie: await cookieFor(app) }
@@ -233,11 +233,10 @@ test('after a mid-semester Lanjut program the student keeps their seat in the sh
 })
 
 // MK101 is the D1 student's class and stays their seat after Lanjut program to D2; MK102 is the D3 student's, who is on
-// Cuti. The semester runs around today, whatever today is, and MK101's one meeting is tomorrow
+// Cuti. MK101's one meeting is tomorrow
 async function seatAndCuti() {
   const { kelas, term, d1, d3, cookie } = await mixed()
-  const day = (n: number) => witaDate(new Date(Date.now() + n * 86_400_000))
-  await db.update(terms).set({ startsOn: day(-60), endsOn: day(60) }).where(eq(terms.id, term.id))
+  const tomorrow = witaDate(new Date(Date.now() + 86_400_000))
   const mk101 = await makeCourse('MK101')
   await makePackage({ level: 'd1', semester: 1, courseIds: [mk101.id] })
   await makePackage({ level: 'd2', semester: 1, courseIds: [mk101.id] })
@@ -245,7 +244,7 @@ async function seatAndCuti() {
   await gen(cookie, term.id, kelas.id, 1)
   const row = firstRow(await db.select().from(enrollments).where(eq(enrollments.studentProfileId, d1.profileId)))
   await ownerDb.execute(sql`insert into class_meetings (offering_id, original_date, original_starts_at, date, starts_at, ends_at)
-    values (${row.offeringId}, ${day(1)}, '08:00', ${day(1)}, '08:00', '10:00')`)
+    values (${row.offeringId}, ${tomorrow}, '08:00', ${tomorrow}, '08:00', '10:00')`)
   expect((await lanjutD2(cookie, d1.profileId, kelas.id)).status).toBe(201)
   await setStatus(d3.profileId, 'cuti')
   return { kelas, term, d1, cookie }
@@ -379,7 +378,6 @@ async function seatMeetings() {
   const mk = await makeCourse('MK101')
   await makePackage({ level: 'd1', semester: 1, courseIds: [mk.id] })
   await makePackage({ level: 'd2', semester: 1, courseIds: [mk.id] })
-  await ownerDb.execute(sql`update terms set starts_on = ${dayFrom(-40)} where id = ${term.id}`)
   await gen(cookie, term.id, kelas.id, 1)
   const row = firstRow(await db.select().from(enrollments).where(eq(enrollments.studentProfileId, d1.profileId)))
   const meetings: string[] = []
