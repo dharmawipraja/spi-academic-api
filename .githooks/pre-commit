@@ -1,0 +1,9 @@
+#!/bin/sh
+# Refuses a commit whose staged changes hold a secret: an API key, token, password, private key or connection string
+# (ARCHITECTURE.md 7.2). gitleaks reads only what is staged and prints each finding with its value redacted.
+# A false alarm: add the finding's fingerprint (from the output) to .gitleaksignore in the same commit.
+if ! command -v gitleaks >/dev/null 2>&1; then
+  echo 'pre-commit: gitleaks is not installed, so the commit stops. Run brew install gitleaks, then commit again.' >&2
+  exit 1
+fi
+exec gitleaks git --pre-commit --staged --redact --no-banner --verbose .

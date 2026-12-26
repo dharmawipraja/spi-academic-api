@@ -1,0 +1,28 @@
+# gitleaks settings for the pre-commit hook (.githooks/pre-commit) and pnpm scan:secrets (ARCHITECTURE.md 7.2).
+# gitleaks' own rules find API keys, tokens and private keys. They miss two cases this repo cares about, added below.
+title = "academic-api"
+
+[extend]
+useDefault = true
+
+# A URL that carries a password, such as postgres://app:<password>@host/db. Placeholders like <password>, ${VAR} and
+# change-me pass, and so do the passwords of the dev and test databases, which run only on localhost (.env.example,
+# docker-compose.yml, vitest.config.ts): academic and academic_app.
+[[rules]]
+id = "url-with-password"
+description = "A URL with a password in it, such as a database connection string"
+regex = '''(?i)\b(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|rediss?|amqps?|https?|ftps?|smtps?)://[^\s:/@'"`]+:([^\s@/'"`]{3,})@'''
+secretGroup = 1
+keywords = ["://"]
+[[rules.allowlists]]
+regexTarget = "secret"
+regexes = ['''^(?:<[^>]*>|\$\{?[A-Za-z_][A-Za-z0-9_]*\}?|\*+|x+|change-?me|password|secret|academic|academic_app)$''']
+
+# A .env file holds real values and stays out of git (.gitignore). Only an example file (.env.example,
+# .env.prod.example), with empty values or placeholders, is committed.
+[[rules]]
+id = "env-file"
+description = "A .env file, which holds real secrets"
+path = '''(?:^|/)\.env(?:\.[^/]*)?$'''
+[[rules.allowlists]]
+paths = ['''(?:^|/)\.env(?:\.[^/]*)?\.example$''']

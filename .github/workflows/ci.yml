@@ -1,5 +1,5 @@
-# The checks `pnpm check` runs on the laptop (typecheck, tests, oracle tests, dependency audit), plus actionlint on the
-# workflows and a build of the production image, on every push and pull request. release.yml
+# The checks `pnpm check` runs on the laptop (typecheck, tests, oracle tests, dependency audit), plus a secret scan of the
+# history, actionlint on the workflows and a build of the production image, on every push and pull request. release.yml
 # tags only a commit that passed them. They never deploy: deploy.yml does (deploy/README.md, Releasing).
 # Two jobs side by side, each with its own Postgres: `check` runs `pnpm check:except-oracles` and builds the image,
 # `oracles` runs `pnpm test:oracles`. In a row they took about 18 minutes (SAK-112).
@@ -44,6 +44,12 @@ jobs:
           --health-retries 10
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # every commit, for the secret scan
+      # Every commit of every branch fetched, with .gitleaks.toml's rules: a commit made with --no-verify skips the
+      # pre-commit hook but not this. safe.directory lets the container's git read a checkout another user owns.
+      - name: Scan the history for secrets
+        run: docker run --rm -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0=/repo -v "$PWD:/repo" zricethezav/gitleaks:v8.30.1 git --redact --no-banner --verbose --log-opts=--all /repo
       # The workflow files themselves, with ShellCheck on their scripts, so a mistake in release.yml or deploy.yml shows
       # on push, not halfway through a release
       - name: Lint the workflows

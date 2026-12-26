@@ -38,6 +38,8 @@
     "check:rules": "node src/scripts/check-shared-rules.ts",
     "check:except-oracles": "pnpm check:rules && pnpm typecheck && pnpm test && pnpm audit --prod --audit-level high",
     "check": "pnpm check:except-oracles && pnpm test:oracles",
+    "prepare": "git rev-parse --git-dir >/dev/null 2>&1 && git config core.hooksPath .githooks || true",
+    "scan:secrets": "gitleaks git --redact --no-banner --log-opts=--all .",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "node --env-file=.env src/db/migrate.ts",
     "seed:admin": "node --env-file=.env src/scripts/seed-admin.ts",

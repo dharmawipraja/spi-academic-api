@@ -1,0 +1,8 @@
+# Made-up values in the history that gitleaks takes for secrets, by fingerprint (commit:file:rule:line), checked 2026-12-26.
+# test/test-db.test.ts: the password in a made-up URL
+98ebdfe206ca9bc5ef7c50e694fd39ac067260e5:test/test-db.test.ts:url-with-password:6
+# test/env.test.ts: a 16-character placeholder
+f6d4ac76d7e72df8d4739f53790a3ea279cc6230:test/env.test.ts:generic-api-key:5
+# src/scripts/latihan.ts: the practice copy's fake kasir key and its login, for the local practice database only
+6d1ad744876727a91b55cc6f90d135f8bd0d95eb:src/scripts/latihan.ts:generic-api-key:25
+b9bcc5f1710ca155614e564fb6281bd1a137494b:src/scripts/latihan.ts:generic-api-key:21
