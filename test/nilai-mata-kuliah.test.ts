@@ -384,7 +384,7 @@ test('audit row has before and after', async () => {
 // ---- Scores follow a mid-semester move ----
 
 async function twoKelas() {
-  const { cohort: a, term, cookie } = await setup()
+  const { cohort: a, course, term, cookie } = await setup()
   const b = await makeCohort({ jurusan: 'FBS', level: 'd2', intakeYear: 2026, label: 'B', currentSemester: 1 })
   await makeStudent({ cohortId: b.id, nim: '26FBS2003' })
   const s = await makeStudent({ cohortId: a.id, nim: '26FBS2002' })
@@ -395,7 +395,7 @@ async function twoKelas() {
     .where(and(eq(classOfferings.cohortId, kelas), eq(enrollments.studentProfileId, profileId))))[0]).e
   const moveTo = async (kelas: string) => expect((await call(app, 'PATCH', `/api/students/${s.profileId}`, { cookie, json: { cohortId: kelas } })).status).toBe(200)
   const score = (kelas: string, v: number) => rowIn(kelas).then((e) => db.update(enrollments).set({ scoreKehadiran: String(v), scoredAt: new Date() }).where(eq(enrollments.id, e.id)))
-  return { a, b, term, cookie, rowIn, moveTo, score, profileId: s.profileId }
+  return { a, b, term, cookie, rowIn, moveTo, score, profileId: s.profileId, courseId: course.id }
 }
 
 test('move copies scores to the new kelas class', async () => {
@@ -434,8 +434,9 @@ test('move back revives with the scores of the row left', async () => {
 })
 
 test('a kelas move in two saves, through no kelas, carries the scores of the row left last', async () => {
-  const { a, b, rowIn, moveTo, score, cookie, profileId } = await twoKelas()
-  const noKelas = async () => expect((await call(app, 'PATCH', `/api/students/${profileId}`, { cookie, json: { cohortId: null } })).status).toBe(200)
+  const { a, b, rowIn, moveTo, score, cookie, profileId, courseId } = await twoKelas()
+  // Out of every kelas its nilai have nowhere to go, so staff say yes to that first (SAK-115)
+  const noKelas = async () => expect((await call(app, 'PATCH', `/api/students/${profileId}`, { cookie, json: { cohortId: null, leaveNilai: [courseId] } })).status).toBe(200)
   await score(a.id, 50)
   await noKelas()
   await moveTo(b.id)
@@ -458,6 +459,151 @@ test('move with no scores leaves the target as it is', async () => {
   await score(b.id, 80)
   await moveTo(b.id) // left row a has none: b keeps 80
   expect((await rowIn(b.id)).scoreKehadiran).toBe('80.00')
+})
+
+// ---- Nilai a kelas move would hide (SAK-115) ----
+
+/** Ayu in kelas A with 70 for MK102, added to the kurikulum after the runs, so only A has a class of it; all three have MK101 */
+async function onlyInA() {
+  const { cohort: a, course: mk101, term, cookie } = await setup()
+  const kelas = (label: string) => makeCohort({ jurusan: 'FBS', level: 'd2', intakeYear: 2026, label, currentSemester: 1 })
+  const [b, c] = [await kelas('B'), await kelas('C')]
+  const ayu = await makeStudent({ cohortId: a.id, nim: '26FBS2002', name: 'Ayu Lestari' })
+  for (const [k, nim] of [[b, '26FBS2003'], [c, '26FBS2004']] as const) await makeStudent({ cohortId: k.id, nim })
+  for (const k of [a, b, c]) expect((await generate(cookie, term.id, k.id)).status).toBe(200)
+  const mk102 = await makeCourse('MK102')
+  await ownerDb.execute(sql`insert into curriculum_package_courses (package_id, course_id) select package_id, ${mk102.id} from curriculum_package_courses where course_id = ${mk101.id}`)
+  const classOf = async (k: { id: string }) => firstRow(await db.insert(classOfferings).values({ termId: term.id, cohortId: k.id, courseId: mk102.id, semester: 1 }).returning())
+  const inA = await classOf(a)
+  const left = firstRow(await db.insert(enrollments).values({ studentProfileId: ayu.profileId, offeringId: inA.id, source: 'generated', scoreTugas: '70', scoredAt: new Date() }).returning())
+  const move = (cohortId: string | null, leaveNilai?: string[]) => call(app, 'PATCH', `/api/students/${ayu.profileId}`, { cookie, json: { cohortId, ...(leaveNilai && { leaveNilai }) } })
+  const mk102Rows = () => db.select({ cohortId: classOfferings.cohortId, reason: enrollments.leftReason, tugas: enrollments.scoreTugas, id: enrollments.id }).from(enrollments).innerJoin(classOfferings, eq(classOfferings.id, enrollments.offeringId))
+    .where(and(eq(enrollments.studentProfileId, ayu.profileId), eq(enrollments.courseId, mk102.id)))
+  const inKelas = async (k: { id: string }) => (await mk102Rows()).find((r) => r.cohortId === k.id)
+  return { a, b, c, term, cookie, ayu, mk101, mk102, left, move, classOf, inKelas }
+}
+const lastAudit = async (action: string) => firstRow(await db.select().from(auditLogs).where(eq(auditLogs.action, action)).orderBy(desc(auditLogs.createdAt)).limit(1)).after as Record<string, unknown>
+const cleanData = async () => expect((await checkData(ownerDb)).filter((r) => r.status === 'broken').map((r) => r.name)).toEqual([])
+
+test('a kelas move that would hide nilai is refused, naming the student and the mata kuliah, and changes nothing', async () => {
+  const { a, b, move, inKelas, mk102, ayu } = await onlyInA()
+  const course = firstRow(await db.select().from(courses).where(eq(courses.id, mk102.id)))
+  const res = await move(b.id)
+  const { error } = await res.json()
+  expect([res.status, error.code, error.details]).toEqual([409, 'NILAI_TERTINGGAL', { courses: [{ id: mk102.id, code: 'MK102', name: course.name }] }])
+  expect(error.message).toBe(`Nilai Ayu Lestari untuk MK102 ${course.name} tidak ikut ke kelas ${(await kelasLabel(b.id))}, karena di sana ia tidak mendapat kelas kuliahnya semester ini. Nilainya tetap tersimpan, tetapi tidak tampil lagi dan tidak bisa diisi. Sebaiknya pindahkan setelah Tutup semester.`)
+  expect(await inKelas(a)).toMatchObject({ reason: null, tugas: '70.00' })
+  const [m] = await ownerDb.execute(sql`select cohort_id from cohort_memberships where student_profile_id = ${ayu.profileId} and ended_at is null`)
+  expect(m).toEqual({ cohort_id: a.id })
+  expect(await db.select().from(auditLogs).where(eq(auditLogs.action, 'student.updated'))).toHaveLength(0)
+})
+const kelasLabel = async (id: string) => String(defined([...(await ownerDb.execute(sql`select label from cohorts where id = ${id}`))][0]).label)
+
+test('staff who agree to leave that nilai can move the student; agreeing to another mata kuliah is not enough', async () => {
+  const { a, b, move, inKelas, mk101, mk102, left } = await onlyInA()
+  expect((await refusal(await move(b.id, [mk101.id]))).slice(0, 2)).toEqual([409, 'NILAI_TERTINGGAL'])
+  expect((await move(b.id, [mk102.id])).status).toBe(200)
+  expect(await inKelas(a)).toMatchObject({ reason: 'moved', tugas: '70.00' })
+  expect(await lastAudit('student.updated')).toMatchObject({ cohortId: b.id, scoresLeft: [{ enrollmentId: left.id, course: 'MK102' }] })
+  await cleanData()
+})
+
+test('taking a student out of their kelas asks too, for every nilai of the semester', async () => {
+  const { a, move, mk101, mk102, ayu } = await onlyInA()
+  await db.update(enrollments).set({ scoreUjian: '80' }).where(and(eq(enrollments.studentProfileId, ayu.profileId), eq(enrollments.courseId, mk101.id)))
+  const { error } = await (await move(null)).json()
+  expect([error.code, error.details.courses.map((c: { code: string }) => c.code)]).toEqual(['NILAI_TERTINGGAL', ['MK101', 'MK102']])
+  expect(error.message).toContain(`bila ia keluar dari kelas ${await kelasLabel(a.id)}`)
+  expect((await move(null, [mk101.id, mk102.id])).status).toBe(200)
+})
+
+test('no question without nilai, for a student on Cuti, on the way back, or after Tutup semester', async () => {
+  const { a, b, c, move, mk102, left, ayu, inKelas } = await onlyInA()
+  // Hidden by an earlier move that staff agreed to: the next moves don't hide it again
+  expect((await move(b.id, [mk102.id])).status).toBe(200)
+  expect((await move(c.id)).status).toBe(200)
+  expect((await move(a.id)).status).toBe(200)
+  expect(await inKelas(a)).toMatchObject({ reason: null, tugas: '70.00' })
+  await setStatus(ayu.profileId, 'cuti')
+  expect((await move(b.id)).status).toBe(200)
+  expect(await inKelas(a)).toMatchObject({ reason: 'status', tugas: '70.00' })
+  expect((await move(a.id)).status).toBe(200)
+  await setStatus(ayu.profileId, 'in_house')
+  await db.update(enrollments).set({ scoreTugas: null, scoredAt: null }).where(eq(enrollments.id, left.id))
+  expect((await move(b.id)).status).toBe(200)
+  expect((await move(a.id)).status).toBe(200)
+  await db.update(enrollments).set({ scoreTugas: '70', scoredAt: new Date() }).where(eq(enrollments.id, left.id))
+  await ownerDb.execute(sql`update terms set closed_at = now() where is_active`)
+  expect((await move(b.id)).status).toBe(200)
+  expect(await inKelas(a)).toMatchObject({ reason: null, tugas: '70.00' })
+})
+
+test('Buat kelas kuliah gives a class made later the nilai left in the old kelas, once, and says so in its audit row', async () => {
+  const { b, term, cookie, move, inKelas, mk102, left } = await onlyInA()
+  expect((await move(b.id, [mk102.id])).status).toBe(200)
+  expect((await generate(cookie, term.id, b.id)).status).toBe(200)
+  const made = defined(await inKelas(b))
+  expect(made).toMatchObject({ reason: null, tugas: '70.00' })
+  const none = { kehadiran: null, tugas: null, sikap: null, praktik: null, ujian: null }
+  expect((await lastAudit('class_offering.generated')).scoresMoved).toEqual([{ fromEnrollmentId: left.id, toEnrollmentId: made.id, before: none, after: { ...none, tugas: 70 } }])
+  // A second run leaves what the dosen changed since
+  await db.update(enrollments).set({ scoreTugas: '90' }).where(eq(enrollments.id, made.id))
+  expect((await generate(cookie, term.id, b.id)).status).toBe(200)
+  expect(await inKelas(b)).toMatchObject({ tugas: '90.00' })
+  expect(await lastAudit('class_offering.generated')).not.toHaveProperty('scoresMoved')
+  await cleanData()
+})
+
+test('a kelas in another kurikulum semester: the move asks, and a class made there later takes the nilai', async () => {
+  const { cohort: a, course, term, cookie, student } = await setup()
+  const other = await makeCourse('MK201')
+  await makePackage({ semester: 2, courseIds: [other.id] })
+  const b = await makeCohort({ jurusan: 'FBS', level: 'd2', intakeYear: 2026, label: 'B', currentSemester: 2 })
+  await makeStudent({ cohortId: b.id, nim: '26FBS2003' })
+  const run = (cohortId: string, semester: number) => call(app, 'POST', '/api/class-offerings/generate', { cookie, json: { termId: term.id, cohorts: [{ cohortId, semester }] } })
+  expect([(await run(a.id, 1)).status, (await run(b.id, 2)).status]).toEqual([200, 200])
+  await db.update(enrollments).set({ scoreUjian: '88' }).where(eq(enrollments.studentProfileId, student.profileId))
+  const move = (leaveNilai?: string[]) => call(app, 'PATCH', `/api/students/${student.profileId}`, { cookie, json: { cohortId: b.id, ...(leaveNilai && { leaveNilai }) } })
+  expect((await refusal(await move())).slice(0, 2)).toEqual([409, 'NILAI_TERTINGGAL'])
+  expect((await move([course.id])).status).toBe(200)
+  await ownerDb.execute(sql`insert into curriculum_package_courses (package_id, course_id) select package_id, ${course.id} from curriculum_package_courses where course_id = ${other.id}`)
+  expect((await run(b.id, 2)).status).toBe(200)
+  const [row] = await db.select({ ujian: enrollments.scoreUjian }).from(enrollments).innerJoin(classOfferings, eq(classOfferings.id, enrollments.offeringId))
+    .where(and(eq(enrollments.studentProfileId, student.profileId), eq(enrollments.courseId, course.id), eq(classOfferings.cohortId, b.id)))
+  expect(row).toEqual({ ujian: '88.00' })
+  await cleanData()
+})
+
+test('nilai left in A follows to C when only A and C have the mata kuliah, and not an old one over a row emptied since', async () => {
+  const { a, b, c, move, classOf, inKelas, mk102 } = await onlyInA()
+  await classOf(c)
+  expect((await move(b.id, [mk102.id])).status).toBe(200)
+  expect((await move(c.id)).status).toBe(200)
+  expect(await inKelas(c)).toMatchObject({ reason: null, tugas: '70.00' })
+  // C's nilai is emptied: A's old 70, still on its marked row, must not come back with the move to a kelas that has the course
+  await db.update(enrollments).set({ scoreTugas: null, scoredAt: null }).where(eq(enrollments.id, defined(await inKelas(c)).id))
+  await classOf(b)
+  expect((await move(b.id)).status).toBe(200)
+  expect(await inKelas(b)).toMatchObject({ reason: null, tugas: null })
+  expect(await inKelas(a)).toMatchObject({ reason: 'moved', tugas: '70.00' })
+})
+
+test('nilai emptied in the kelas left last stays empty, however the student reaches the next class', async () => {
+  const { a, b, c, term, cookie, move, classOf, inKelas } = await onlyInA()
+  await classOf(c)
+  // A's 70 goes along to C and is emptied there; B has no class of the course
+  expect((await move(c.id)).status).toBe(200)
+  await db.update(enrollments).set({ scoreTugas: null, scoredAt: null }).where(eq(enrollments.id, defined(await inKelas(c)).id))
+  expect((await move(b.id)).status).toBe(200)
+  // Through Buat kelas kuliah for B, then through a move to a D that has the course
+  expect((await generate(cookie, term.id, b.id)).status).toBe(200)
+  expect(await inKelas(b)).toMatchObject({ reason: null, tugas: null })
+  await db.delete(enrollments).where(eq(enrollments.id, defined(await inKelas(b)).id))
+  const d = await makeCohort({ jurusan: 'FBS', level: 'd2', intakeYear: 2026, label: 'D', currentSemester: 1 })
+  await classOf(d)
+  expect((await move(d.id)).status).toBe(200)
+  expect(await inKelas(d)).toMatchObject({ reason: null, tugas: null })
+  expect(await inKelas(a)).toMatchObject({ reason: 'moved', tugas: '70.00' })
 })
 
 test('no copy into a closed term', async () => {

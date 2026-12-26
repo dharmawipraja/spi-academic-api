@@ -356,6 +356,22 @@ test('a kelas move onto a class where the D1 row sits takes the nilai the D2 ent
   expect(await brokenRules()).toEqual([])
 })
 
+test('nilai emptied on the D1 row stays empty in a third kelas: an older one of the D2 entry does not come back', async () => {
+  const { kelas, b, term, d1, cookie, row } = await twoKelas()
+  const c = await makeCohort({ code: 'FBS-26C', intakeYear: 2026 })
+  await makeStudent({ cohortId: c.id, level: 'd1', nim: '26FBS1003' })
+  await gen(cookie, term.id, c.id, 1)
+  const d2 = await (await lanjutD2(cookie, d1.profileId, b.id)).json()
+  const move = async (cohortId: string) => expect((await call(app, 'PATCH', `/api/students/${d2.id}`, { cookie, json: { cohortId } })).status).toBe(200)
+  await db.update(enrollments).set(scored).where(eq(enrollments.studentProfileId, d2.id))
+  await move(kelas.id)
+  await db.update(enrollments).set({ scoreKehadiran: null, scoreTugas: null, scoreSikap: null, scorePraktik: null, scoreUjian: null }).where(eq(enrollments.id, row.id))
+  await move(c.id)
+  const inC = firstRow(await db.select().from(classOfferings).where(eq(classOfferings.cohortId, c.id)))
+  expect(await rowsOf(d2.id)).toContainEqual({ offeringId: inC.id, leftReason: null, scoreUjian: null })
+  expect(await brokenRules()).toEqual([])
+})
+
 test.each([[true], [false]])('Urungkan lanjut program after a move (%s) or a Lanjut into another kelas puts D1 back in its class in A', async (moveAfter) => {
   const { kelas, b, d1, cookie, row } = await twoKelas()
   const d2 = await (await lanjutD2(cookie, d1.profileId, moveAfter ? kelas.id : b.id)).json()

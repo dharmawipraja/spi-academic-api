@@ -25,7 +25,7 @@ import { addStep, currentPeriod, fixPeriod, periodDate } from './periods.ts'
 import type { StatusRefusal } from './periods.ts'
 import { statusRefusalOf } from './bulk.ts'
 import { moveClasses } from './classes.ts'
-import type { ScoreMove } from './classes.ts'
+import type { ScoreLeft, ScoreMove } from './classes.ts'
 import type { Target } from './bulk.ts'
 import { cohortMemberships, priorCourseGrades, studentProfiles, students } from './schema.ts'
 import type { StudentStatus } from './schema.ts'
@@ -273,6 +273,21 @@ function assertKelasFits(kelas: KelasRow | undefined, next: StudentFields) {
   if (!matchesCohort(kelas, next)) throw cohortMismatch()
 }
 
+/**
+ * Nilai a kelas change would hide (SAK-115), refused until staff agree: `agreed` are the courses the page named, so nilai a
+ * dosen filled since are asked about too. Read after the classes moved, by their own rules; the refusal undoes the move.
+ */
+async function assertNilaiMayStay(tx: DbOrTx, scoresLeft: ScoreLeft[], agreed: string[], who: { name: string; from: string | null; to: string | null }) {
+  if (scoresLeft.every((s) => agreed.includes(s.courseId))) return
+  const kelas = who.to ?? who.from
+  const [k] = kelas ? await tx.select({ label: cohorts.label }).from(cohorts).where(eq(cohorts.id, kelas)) : []
+  const nilai = `Nilai ${who.name} untuk ${new Intl.ListFormat('id').format(scoresLeft.map((s) => `${s.code} ${s.name}`))}`
+  throw new AppError(409, 'NILAI_TERTINGGAL', who.to
+    ? `${nilai} tidak ikut ke kelas ${k?.label}, karena di sana ia tidak mendapat kelas kuliahnya semester ini. Nilainya tetap tersimpan, tetapi tidak tampil lagi dan tidak bisa diisi. Sebaiknya pindahkan setelah Tutup semester.`
+    : `${nilai} tidak tampil lagi dan tidak bisa diisi bila ia keluar dari kelas ${k?.label}. Nilainya tetap tersimpan. Sebaiknya keluarkan setelah Tutup semester.`,
+  { courses: scoresLeft.map((s) => ({ id: s.courseId, code: s.code, name: s.name })) })
+}
+
 /** A new kelas: the open membership ends and the new one begins */
 async function changeKelas(tx: DbOrTx, id: string, cohortId: string | null) {
   await tx.update(cohortMemberships).set({ endedAt: sql`now()` }).where(and(eq(cohortMemberships.studentProfileId, id), isNull(cohortMemberships.endedAt)))
@@ -298,16 +313,16 @@ async function writeUser(tx: DbOrTx, userId: string, keys: Keys, next: StudentFi
 }
 
 /** The audit row's after: the new values, and what followed from them */
-function auditAfter(keys: Keys, next: StudentFields, followed: { classesDropped: number; moved?: { left: number; joined: number; scoresMoved: ScoreMove[] }; stopsMagang: boolean; email: Awaited<ReturnType<typeof emailMoved>>['audit'] }) {
+function auditAfter(keys: Keys, next: StudentFields, followed: { classesDropped: number; moved?: { left: number; joined: number; scoresMoved: ScoreMove[]; scoresLeft: ScoreLeft[] }; stopsMagang: boolean; email: Awaited<ReturnType<typeof emailMoved>>['audit'] }) {
   const { classesDropped, moved, stopsMagang, email } = followed
-  return { ...Object.fromEntries(keys.map((k) => [k, next[k]])), ...(classesDropped && { classesDropped }), ...(moved && (moved.left || moved.joined) ? { classesLeft: moved.left, classesJoined: moved.joined, ...(moved.scoresMoved.length && { scoresMoved: moved.scoresMoved }) } : {}), ...(stopsMagang && { magang: 'berhenti' }), ...email }
+  return { ...Object.fromEntries(keys.map((k) => [k, next[k]])), ...(classesDropped && { classesDropped }), ...(moved && (moved.left || moved.joined) ? { classesLeft: moved.left, classesJoined: moved.joined, ...(moved.scoresMoved.length && { scoresMoved: moved.scoresMoved }), ...(moved.scoresLeft.length && { scoresLeft: moved.scoresLeft.map((s) => ({ enrollmentId: s.enrollmentId, course: s.code })) }) } : {}), ...(stopsMagang && { magang: 'berhenti' }), ...email }
 }
 
 /**
  * opts.self: the student saving their own Data diri (SAK-10). They can't fill tempat and tanggal lahir, so a student made
  * before those were required isn't asked for them here.
  */
-export async function updateStudent(id: string, { version, fromCohortId, ...patch }: Partial<StudentFields> & { version?: string; fromCohortId?: string | null }, actor: Actor, opts: { self?: boolean } = {}): Promise<StudentSummary> {
+export async function updateStudent(id: string, { version, fromCohortId, leaveNilai, ...patch }: Partial<StudentFields> & { version?: string; fromCohortId?: string | null; leaveNilai?: string[] }, actor: Actor, opts: { self?: boolean } = {}): Promise<StudentSummary> {
   const wanted: Partial<StudentFields> = {
     ...patch,
     nim: patch.nim?.trim().toUpperCase(),
@@ -369,6 +384,7 @@ export async function updateStudent(id: string, { version, fromCohortId, ...patc
       if (profileKeys.length) await tx.update(studentProfiles).set({ ...Object.fromEntries(profileKeys.map((k) => [k, next[k]])), updatedAt: new Date() }).where(eq(studentProfiles.id, id))
       if (membershipChanged) await changeKelas(tx, id, next.cohortId)
       const moved = membershipChanged || programInKelas ? await moveClasses(tx, id, current.cohortId, next.status === 'in_house' ? next.cohortId : null) : undefined
+      if (moved) await assertNilaiMayStay(tx, moved.scoresLeft, leaveNilai ?? [], { name: user.name, from: current.cohortId, to: next.cohortId })
       // Out of Training to Cuti or Keluar: the step ends the magang as Berhenti on the new status's day
       const stopsMagang = keys.includes('status') && cur.status === 'training'
       await writeStatus(tx, id, keys, next, cur.id, actor)

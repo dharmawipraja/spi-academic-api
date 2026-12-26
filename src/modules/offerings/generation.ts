@@ -13,7 +13,8 @@ import { jurusan } from '../jurusan/schema.ts'
 import { cohortMemberships, currentPeriods, studentProfiles } from '../students/schema.ts'
 import { Term, assertTermOpen, lockActiveTerm, noActiveTerm, termView } from '../terms/service.ts'
 import { terms } from '../terms/schema.ts'
-import { earlierRow, heldRow, inOwnKurikulum, kelasPrograms, passedBefore, seatRow } from '../students/classes.ts'
+import { carryLeftScores, earlierRow, heldRow, inOwnKurikulum, kelasPrograms, passedBefore, seatRow } from '../students/classes.ts'
+import type { ScoreMove } from '../students/classes.ts'
 import { classMeetings, classOfferings, enrollments, meetingAttendance } from './schema.ts'
 import { COMPONENTS, score } from './nilai-math.ts'
 import { CohortRef, STUDYING_STATUSES, termNotFound } from './service.ts'
@@ -192,6 +193,7 @@ export async function generateClasses(input: { termId: string; cohorts: { cohort
 
     const items: GenerateClassesResult['items'] = []
     const replaced: { cohortId: string; offeringsDeleted: number; offeringIds: string[] }[] = []
+    const scoresMoved: ScoreMove[] = []
     for (const { cohortId, semester } of input.cohorts) {
       const c = byId.get(cohortId)!
       const result = { cohort: { id: c.id, name: c.label }, semester, offeringsCreated: 0, enrollmentsCreated: 0 }
@@ -309,10 +311,12 @@ export async function generateClasses(input: { termId: string; cohorts: { cohort
             )),
         )
         .onConflictDoNothing()
-        .returning({ id: enrollments.id })
+        .returning({ profileId: enrollments.studentProfileId, offeringId: enrollments.offeringId })
+      // A member who came from a kelas with the course, before this one had a class of it, brings the nilai left there (SAK-115)
+      scoresMoved.push(...(await carryLeftScores(tx, input.termId, enrolled)))
       items.push({ ...result, offeringsCreated: created.length, enrollmentsCreated: enrolled.length, skipped: null })
     }
-    await recordAudit({ actorId: actor.id, action: 'class_offering.generated', entityType: 'term', entityId: input.termId, after: { items, ...(replaced.length && { replaced }) }, ip: actor.ip }, tx)
+    await recordAudit({ actorId: actor.id, action: 'class_offering.generated', entityType: 'term', entityId: input.termId, after: { items, ...(replaced.length && { replaced }), ...(scoresMoved.length && { scoresMoved }) }, ip: actor.ip }, tx)
     return { items }
   })
 }

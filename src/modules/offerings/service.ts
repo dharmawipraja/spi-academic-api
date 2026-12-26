@@ -24,7 +24,7 @@ import { assertTermOpen, termView } from '../terms/service.ts'
 import { terms } from '../terms/schema.ts'
 import { rooms } from '../rooms/schema.ts'
 import { roomInactive } from '../rooms/service.ts'
-import { continuedAsSql, copyScores, courseFitsChain, earlierRow, heldRow, heldRowOf, isHeld, lastLeftScored, laterStatusSql, leftInHouseOn, leftOn, joinClasses, stillInSql } from '../students/classes.ts'
+import { continuedAsSql, copyScores, courseFitsChain, earlierRow, heldRow, heldRowOf, isHeld, lastLeftClasses, laterStatusSql, leftInHouseOn, leftOn, joinClasses, stillInSql } from '../students/classes.ts'
 import type { ScoreMove } from '../students/classes.ts'
 import { classOfferings, enrollments, offeringLecturers, offeringSlots } from './schema.ts'
 import { HHMM, assertActiveLecturers, dropInactiveMeetingLecturers, listMeetings, lockOpenClass, offeringNotFound, syncMeetings } from './meetings.ts'
@@ -555,7 +555,7 @@ export async function restoreOffering(id: string, actor: Actor): Promise<z.infer
       const into = await joinClasses(tx, m.id, locked.cohortId, id)
       joined += into.length
       if (!into.length) continue
-      const left = await lastLeftScored(tx, m.id, locked.termId, locked.courseId)
+      const left = await lastLeftClasses(tx, m.id, locked.termId, { courseId: locked.courseId })
       scoresMoved.push(...(await copyScores(tx, m.id, locked.termId, { left: { classes: left }, joined: { classes: into } })))
     }
     // A dosen pengganti on one of its meetings to come is held to the same rule; named in the audit row too (audit 2026-12-09)
