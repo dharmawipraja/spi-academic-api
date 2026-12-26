@@ -857,6 +857,18 @@ test('the dosen\'s list holds the running semester\'s classes and those of a clo
   expect(await mine()).toMatchObject({ term: null, items: [{ id: o.id }] })
 })
 
+test('the dosen\'s closed semesters still in their nilai days are listed newest first: a Genap before the Ganjil of its year', async () => {
+  const d = await makeDosen()
+  const kelas = await makeCohort({ jurusan: 'FBS', level: 'd2', intakeYear: 2026, label: 'A' })
+  for (const [kind, code] of [['ganjil', 'MK101'], ['genap', 'MK201']] as const) {
+    const term = await makeTerm({ academicYear: 2026, kind, closed: true })
+    const o = firstRow(await db.insert(classOfferings).values({ termId: term.id, cohortId: kelas.id, courseId: (await makeCourse(code)).id, semester: 1 }).returning())
+    await db.insert(offeringLecturers).values({ offeringId: o.id, userId: d.id })
+  }
+  const { items } = await (await call(app, 'GET', '/api/me/teaching', { cookie: await loginAs(app, d) })).json()
+  expect(items.map((i: { course: { code: string } }) => i.course.code)).toEqual(['MK201', 'MK101'])
+})
+
 test('close preview lists only classes with missing nilai', async () => {
   const { cohort, term, o, staf } = await twoStudentClass()
   const done = await makeCourse('MK202')

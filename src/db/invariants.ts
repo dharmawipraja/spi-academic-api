@@ -4,6 +4,7 @@ import type { DbOrTx } from './client.ts'
 import { ASPECTS, examAverageSql } from '../modules/magang/exam-sql.ts'
 import { courseGapsSql } from '../modules/offerings/nilai-math.ts'
 import { earlierEntries, takenBefore } from '../modules/students/classes.ts'
+import { termRankSql } from '../modules/terms/schema.ts'
 import { LEVELS, hasTugasAkhir } from '../types.ts'
 
 // The levels whose program ends with a tugas akhir (PROGRAM_STRUCTURE), as a SQL list
@@ -181,7 +182,7 @@ export const RULES: Rule[] = [
     select s.nim from enrollments e join class_offerings o on o.id = e.offering_id join terms t on t.id = o.term_id join student_profiles p on p.id = e.student_profile_id
     join students s on s.id = p.student_id
     where e.left_at is null and o.cancelled_at is null and t.closed_at is null
-    and t.academic_year * 2 + (t.kind = 'genap')::int >= (select a.academic_year * 2 + (a.kind = 'genap')::int from terms a where a.is_active)
+    and ${termRankSql('t')} >= (select ${termRankSql('a')} from terms a where a.is_active)
     and not exists (select 1 from cohort_memberships m where m.student_profile_id = e.student_profile_id and m.cohort_id = o.cohort_id and m.ended_at is null)
     -- A retake: added by hand (enrollment.created) while the student was not in that kelas. A class held as a member and
     -- kept after leaving, by hand or by Buat kelas kuliah, is the break this rule is for.
@@ -202,7 +203,7 @@ export const RULES: Rule[] = [
     select s.nim from enrollments e join class_offerings o on o.id = e.offering_id join terms t on t.id = o.term_id
     join current_periods cp on cp.student_profile_id = e.student_profile_id join student_profiles p on p.id = e.student_profile_id join students s on s.id = p.student_id
     where e.left_at is null and cp.status <> 'in_house' and t.closed_at is null
-    and t.academic_year * 2 + (t.kind = 'genap')::int >= (select a.academic_year * 2 + (a.kind = 'genap')::int from terms a where a.is_active)` },
+    and ${termRankSql('t')} >= (select ${termRankSql('a')} from terms a where a.is_active)` },
   // A new student, a kelas move and a return to In house all join the kelas's classes; taken out by hand still leaves a row
   { name: 'an In house kelas member with no row in any of the kelas\'s classes this term', needsActiveTerm: true, broken: sql`
     select s.nim from cohort_memberships m join current_periods cp on cp.student_profile_id = m.student_profile_id and cp.status = 'in_house'

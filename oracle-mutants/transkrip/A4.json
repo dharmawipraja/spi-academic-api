@@ -1,8 +1,8 @@
 {
  "id": "transkrip-A4",
  "source": "src/modules/offerings/nilai-math.ts",
- "find": "(${terms.kind} = 'genap')::int desc",
- "replace": "(${terms.kind} = 'ganjil')::int desc",
+ "find": "    ${termRankSql('terms')} desc",
+ "replace": "    ${terms.academicYear} * 2 + (${terms.kind} = 'ganjil')::int desc",
  "intent": "ganjil counts after genap of the same year",
  "author": "claude (transkrip oracle)"
 }

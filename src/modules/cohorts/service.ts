@@ -68,7 +68,7 @@ const columns = {
   currentSemester: sql<number>`coalesce((select o.semester from ${classOfferings} o join ${terms} t on t.id = o.term_id
     where o.cohort_id = ${cohorts.id} and (t.is_active or ${termRankSql('t')}
       < coalesce((select ${termRankSql('a')} from ${terms} a where a.is_active), 2147483647))
-    order by t.academic_year desc, t.kind desc limit 1), ${cohorts.currentSemester})`.mapWith(Number),
+    order by ${termRankSql('t')} desc limit 1), ${cohorts.currentSemester})`.mapWith(Number),
   hasClasses: sql<boolean>`exists (select 1 from ${classOfferings} o where o.cohort_id = ${cohorts.id})`,
   graduateCount: sql<number>`(select count(distinct m.student_profile_id) from ${cohortMemberships} m
     join ${currentPeriods} cp on cp.student_profile_id = m.student_profile_id and cp.status = 'lulus'

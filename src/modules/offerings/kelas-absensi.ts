@@ -1,5 +1,5 @@
 import { z } from '@hono/zod-openapi'
-import { and, asc, eq, inArray, isNotNull, isNull, or } from 'drizzle-orm'
+import { and, asc, eq, inArray, isNull } from 'drizzle-orm'
 import { db } from '../../db/client.ts'
 import { AppError } from '../../lib/errors.ts'
 import { writeSheet } from '../../lib/spreadsheet.ts'
@@ -8,7 +8,7 @@ import type { Actor } from '../../types.ts'
 import { recordDownload } from '../audit/service.ts'
 import { cohorts } from '../cohorts/schema.ts'
 import { courses } from '../courses/schema.ts'
-import { continuedAsSql } from '../students/classes.ts'
+import { stillInSql } from '../students/classes.ts'
 import { studentProfiles } from '../students/schema.ts'
 import { terms } from '../terms/schema.ts'
 import { termView } from '../terms/service.ts'
@@ -57,7 +57,7 @@ export async function kelasAbsensi(cohortId: string, termId: string): Promise<Ke
   for (const p of profiles) if (!newest.has(p.studentId) || p.createdAt > newest.get(p.studentId)!.createdAt) newest.set(p.studentId, p)
   // Still in a class: the rows the class list counts as its students (studentCount in offeringViews)
   const stillIn = new Set((await db.select({ id: enrollments.studentProfileId }).from(enrollments)
-    .where(and(inArray(enrollments.offeringId, classes.map((c) => c.offeringId)), inArray(enrollments.studentProfileId, listed), or(isNull(enrollments.leftAt), isNotNull(continuedAsSql)))))
+    .where(and(inArray(enrollments.offeringId, classes.map((c) => c.offeringId)), inArray(enrollments.studentProfileId, listed), stillInSql)))
     .map((r) => studentOf.get(r.id)))
   const people = new Map<string, { studentProfileId: string; nim: string; name: string }>()
   for (const s of summaries) for (const r of s) {

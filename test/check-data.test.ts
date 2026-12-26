@@ -572,6 +572,28 @@ test('the class rule passes a member skipped for a course taken in an earlier te
   expect(await checkData(ownerDb, rule)).toMatchObject([{ status: 'pass' }])
 })
 
+// The Genap of the active Ganjil's year is a later semester, and that Ganjil an earlier one once the Genap is active
+test.each([
+  ['held in another kelas', 'a class of the term under way, or a later one, held in a kelas the student is not in', 'in_house'],
+  ['of a student on Cuti', 'a student in a class of the term under way, or a later one, who is not In house', 'cuti'],
+] as const)('a class %s is broken in the active semester\'s own year only when its semester comes later', async (_, name, status) => {
+  const terms = { ganjil: await makeTerm({ academicYear: 2026, kind: 'ganjil', isActive: true }), genap: await makeTerm({ academicYear: 2026, kind: 'genap' }) }
+  const a = await makeCohort({ intakeYear: 2026, label: 'A' })
+  const b = await makeCohort({ intakeYear: 2026, label: 'B' })
+  const course = await makeCourse('MK101')
+  const nims = { ganjil: '26FBS1001', genap: '26FBS1002' }
+  for (const kind of ['ganjil', 'genap'] as const) {
+    const s = await makeStudent({ nim: nims[kind], cohortId: b.id, status })
+    const o = firstRow([...(await ownerDb.execute(sql`insert into class_offerings (term_id, cohort_id, course_id, semester) values (${terms[kind].id}, ${a.id}, ${course.id}, 1) returning id`))] as { id: string }[])
+    await ownerDb.execute(sql`insert into enrollments (student_profile_id, offering_id) values (${s.profileId}, ${o.id})`)
+  }
+  const found = async () => (await runCheck(ownerDb, () => {})).results.find((r) => r.name === name)
+  expect(await found()).toMatchObject({ status: 'broken', count: 2 })
+  await ownerDb.execute(sql`update terms set is_active = false`)
+  await ownerDb.execute(sql`update terms set is_active = true where id = ${terms.genap.id}`)
+  expect(await found()).toMatchObject({ status: 'broken', count: 1, sample: [{ nim: nims.genap }] })
+})
+
 test('every rule in RULES has a broken case', () => {
   expect(RULES.filter((r) => !COVERED().has(r.name)).map((r) => r.name)).toEqual([])
   expect([...COVERED()].filter((name) => !RULES.some((r) => r.name === name))).toEqual([])

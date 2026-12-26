@@ -9,6 +9,7 @@ import { courses } from '../src/modules/courses/schema.ts'
 import { cohortMemberships, statusPeriods } from '../src/modules/students/schema.ts'
 import { removeLatestPeriod } from '../src/modules/students/periods.ts'
 import { courseGaps } from '../src/modules/offerings/nilai-math.ts'
+import { terms } from '../src/modules/terms/schema.ts'
 import { witaDate } from '../src/lib/time.ts'
 import { call, cookieFor, jurusanId, loginAs, makeCohort, makeCourse, makePackage, makeStudent, makeTerm, ownerDb, setStatus, studentView, brokenRules } from './helpers.ts'
 import { firstRow } from '../src/lib/rows.ts'
@@ -229,6 +230,42 @@ test('after a mid-semester Lanjut program the student keeps their seat in the sh
   // The student's own KRS lists it too, with its SKS (audit 2026-12-08)
   const krs = await (await call(app, 'GET', '/api/me/krs', { cookie: await loginAs(app, d1) })).json()
   expect([krs.items.map((i: { course: { code: string } }) => i.course.code), krs.totalSks]).toEqual([['MK101'], 3])
+})
+
+// MK101 is the D1 student's class and stays their seat after Lanjut program to D2; MK102 is the D3 student's, who is on
+// Cuti. The semester runs around today, whatever today is, and MK101's one meeting is tomorrow
+async function seatAndCuti() {
+  const { kelas, term, d1, d3, cookie } = await mixed()
+  const day = (n: number) => witaDate(new Date(Date.now() + n * 86_400_000))
+  await db.update(terms).set({ startsOn: day(-60), endsOn: day(60) }).where(eq(terms.id, term.id))
+  const mk101 = await makeCourse('MK101')
+  await makePackage({ level: 'd1', semester: 1, courseIds: [mk101.id] })
+  await makePackage({ level: 'd2', semester: 1, courseIds: [mk101.id] })
+  await makePackage({ level: 'd3', semester: 1, courseIds: [(await makeCourse('MK102')).id] })
+  await gen(cookie, term.id, kelas.id, 1)
+  const row = firstRow(await db.select().from(enrollments).where(eq(enrollments.studentProfileId, d1.profileId)))
+  await ownerDb.execute(sql`insert into class_meetings (offering_id, original_date, original_starts_at, date, starts_at, ends_at)
+    values (${row.offeringId}, ${day(1)}, '08:00', ${day(1)}, '08:00', '10:00')`)
+  expect((await lanjutD2(cookie, d1.profileId, kelas.id)).status).toBe(201)
+  await setStatus(d3.profileId, 'cuti')
+  return { kelas, term, d1, cookie }
+}
+
+test('after a mid-semester Lanjut program the student\'s Beranda and Absensi saya, and the kelas rekap, still have them in the class', async () => {
+  const { kelas, term, d1, cookie } = await seatAndCuti()
+  const own = await loginAs(app, d1)
+  const codes = (body: { items: { course: { code: string } }[] }) => body.items.map((i) => i.course.code)
+  expect(codes(await (await call(app, 'GET', '/api/me/meetings-ahead', { cookie: own })).json())).toEqual(['MK101'])
+  // No meeting of it has happened yet, so it shows only because they are still in it
+  expect(codes(await (await call(app, 'GET', '/api/me/absensi', { cookie: own })).json())).toEqual(['MK101'])
+  const rekap = await (await call(app, 'GET', `/api/cohorts/${kelas.id}/attendance-summary?termId=${term.id}`, { cookie })).json()
+  expect(rekap.rows.map((r: { nim: string; left: boolean }) => [r.nim, r.left])).toEqual([['26FBS1001', false], ['26FBS3001', true]])
+})
+
+test('Kelas kuliah sorts by the mahasiswa it shows: a continued seat counts, one on Cuti doesn\'t', async () => {
+  const { term, cookie } = await seatAndCuti()
+  const list = await (await call(app, 'GET', `/api/class-offerings?termId=${term.id}&sort=studentCount`, { cookie })).json()
+  expect(list.items.map((o: { course: { code: string }; studentCount: number }) => [o.course.code, o.studentCount])).toEqual([['MK102', 0], ['MK101', 1]])
 })
 
 // Kelas A (from mixed) and B of the same intake, each with a class of MK101, which D1 and D2 share
@@ -567,6 +604,20 @@ test('a D2 entry continued into a kelas whose classes were made without D2 is to
   await gen(cookie, term.id, kelas.id, 1)
   expect(await codesOf(d2.id)).toEqual(['MK201'])
   expect((await studentOf(cookie, d2.id)).missingClasses).toBe(0)
+})
+
+test('missing classes are counted from the kelas\'s latest semester: after a Ganjil and a Genap, a D2 kelas is at its magang semester', async () => {
+  const cookie = await cookieFor(app)
+  const kelas = await makeCohort({ code: 'FBS-26B', intakeYear: 2026 })
+  const d2 = await makeStudent({ cohortId: kelas.id, level: 'd2', nim: '26FBS2001' })
+  for (const [n, kind] of [[1, 'ganjil'], [2, 'genap']] as const) {
+    const course = await makeCourse(`MK${n}01`)
+    await makePackage({ level: 'd2', semester: n, courseIds: [course.id] })
+    const term = await makeTerm({ academicYear: 2026, kind, closed: true })
+    await db.insert(classOfferings).values({ termId: term.id, cohortId: kelas.id, courseId: course.id, semester: n })
+  }
+  await makeTerm({ academicYear: 2027, kind: 'ganjil', isActive: true })
+  expect((await studentOf(cookie, d2.profileId)).missingClasses).toBe(0)
 })
 
 test('a D1 kelas with no classes in its magang semester tells a student who continued to D2 that it needs a run, at the plan\'s semester', async () => {

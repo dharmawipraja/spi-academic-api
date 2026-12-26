@@ -5,7 +5,7 @@ import type { DbOrTx } from '../../db/client.ts'
 import { curriculumPackageCourses, curriculumPackages } from '../curriculum/schema.ts'
 import { courses } from '../courses/schema.ts'
 import { priorCourseGrades, studentProfiles } from '../students/schema.ts'
-import { termStartedSql, terms } from '../terms/schema.ts'
+import { termRankSql, termStartedSql, terms } from '../terms/schema.ts'
 import { classOfferings, enrollments } from './schema.ts'
 import { firstRow } from '../../lib/rows.ts'
 import { capitalize } from '../../lib/text.ts'
@@ -67,7 +67,7 @@ export const latestCourseNilai = (roots: SQL): SQL => sql`
   join ${terms} on ${terms.id} = ${classOfferings.termId} join courses c on c.id = ${classOfferings.courseId}
   where ${countedRowSql}
   order by chain.root, ${enrollments.courseId}, ${noNilaiSql} and coalesce(bool_or((${finalScoreSql}) > 0) over (partition by chain.root, ${enrollments.courseId}), false),
-    ${terms.academicYear} * 2 + (${terms.kind} = 'genap')::int desc, chain.depth, ${enrollments.createdAt} desc`
+    ${termRankSql('terms')} desc, chain.depth, ${enrollments.createdAt} desc`
 
 /**
  * What keeps Luluskan from this entry, per root of `roots` (as latestCourseNilai's): every mata kuliah it or an
@@ -156,7 +156,7 @@ const missingSemestersSql = (profileId: SQL | SQLWrapper) => sql`
       union all select r.id, r.previous_profile_id from ${studentProfiles} r join up on r.id = up.prev)
     select r.came_from_level is not null
       or coalesce(r.intake_year * 2 + (r.intake_wave = 'non_reguler')::int
-        < (select min(${terms.academicYear} * 2 + (${terms.kind} = 'genap')::int) from ${terms} where ${terms.startedAt} is not null), true) as before
+        < (select min(${termRankSql('terms')}) from ${terms} where ${terms.startedAt} is not null), true) as before
     from up join ${studentProfiles} r on r.id = up.id where up.prev is null) root
   where sp.id = ${profileId} and k.semester >= case when root.before then t.first else 1 end and k.semester <> all(t.taken || prior.covered) and not t.past
   and exists (select 1 from ${curriculumPackageCourses} pc where pc.package_id = k.id)`

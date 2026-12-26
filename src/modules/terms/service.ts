@@ -12,7 +12,7 @@ import type { Actor } from '../../types.ts'
 import { recordAudit } from '../audit/service.ts'
 import { classRowsExclusive, classRowsShared } from '../../db/locks.ts'
 import { deletable, syncActiveTerm } from '../students/classes.ts'
-import { termKindEnum, termStarted, terms } from './schema.ts'
+import { termKindEnum, termRankSql, termStarted, terms } from './schema.ts'
 import type { TermKind } from './schema.ts'
 import { classMeetings, classOfferings, enrollments, meetingAttendance } from '../offerings/schema.ts'
 import { syncMeetings } from '../offerings/meetings.ts'
@@ -70,14 +70,13 @@ export async function assertTermOpen(tx: DbOrTx, termId: string): Promise<void> 
   if (t?.closedAt) throw new AppError(409, 'TERM_CLOSED', `Semester ${nameOf(t)} sudah lewat, jadi kelas kuliah dan mahasiswanya tidak bisa diubah lagi.`)
 }
 
-// Year descending, then genap before ganjil (enum order is ganjil, genap)
-// Nama sorts as Ganjil then Genap within a year, as it reads
+// The newest semester first, unless a column is picked; Nama sorts in time order
 export const TERM_SORTS = ['name', 'startsOn'] as const
-const SORT_COLUMNS = { name: [terms.academicYear, terms.kind], startsOn: terms.startsOn }
+const SORT_COLUMNS = { name: termRankSql('terms'), startsOn: terms.startsOn }
 
 export async function listTerms(q: { page: number; pageSize: number; sort?: (typeof TERM_SORTS)[number]; dir?: 'asc' | 'desc' }) {
   const { total } = firstRow(await db.select({ total: count() }).from(terms))
-  const rows = await db.select().from(terms).orderBy(...sortedFirst(q.sort && SORT_COLUMNS[q.sort], q.dir), desc(terms.academicYear), desc(terms.kind)).limit(q.pageSize).offset((q.page - 1) * q.pageSize)
+  const rows = await db.select().from(terms).orderBy(...sortedFirst(q.sort && SORT_COLUMNS[q.sort], q.dir), desc(termRankSql('terms'))).limit(q.pageSize).offset((q.page - 1) * q.pageSize)
   return { items: rows.map(termView), page: q.page, pageSize: q.pageSize, total }
 }
 

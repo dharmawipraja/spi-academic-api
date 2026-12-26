@@ -2,7 +2,7 @@ import { and, asc, desc, eq, inArray, isNull, sql, type SQL } from 'drizzle-orm'
 import { IsoDay, IsoInstant } from '../../lib/openapi.ts'
 import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
-import { INTAKE_WAVES, LEVELS } from '../../types.ts'
+import { INTAKE_WAVES, LEVELS, termRank } from '../../types.ts'
 import { users } from '../auth/schema.ts'
 import { courses } from '../courses/schema.ts'
 import { jurusan } from '../jurusan/schema.ts'
@@ -123,10 +123,10 @@ export async function studentHistory(id: string): Promise<StudentHistory> {
   const levelOf = new Map(upToViewed.map((e) => [e.id, e.level]))
   // Dosen and jadwal as the Kelas Kuliah page shows them
   const views = new Map(rows.length ? (await offeringViews(db, inArray(classOfferings.id, rows.map((r) => r.offeringId)))).map((v) => [v.id, v]) : [])
-  // Within a year the genap term follows the ganjil one
+  // The newest semester first
   const classes = rows
     .map(({ offeringId, ...r }) => ({ ...r, level: levelOf.get(r.profileId)!, lecturers: views.get(offeringId)!.lecturers, slots: views.get(offeringId)!.slots }))
-    .sort((a, b) => b.term.academicYear - a.term.academicYear || (a.term.kind === b.term.kind ? 0 : a.term.kind === 'genap' ? -1 : 1))
+    .sort((a, b) => termRank(b.term) - termRank(a.term))
 
   // A move ends one membership and starts the next in one transaction (same now()); Lulus and Naik program end it with the
   // period they add (same now() again), and the Lulus backfill (migration 0012) after it, so the latest period by then names it

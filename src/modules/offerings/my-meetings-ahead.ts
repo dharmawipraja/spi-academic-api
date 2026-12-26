@@ -1,11 +1,11 @@
 import { z } from '@hono/zod-openapi'
-import { and, asc, eq, isNull, sql } from 'drizzle-orm'
+import { and, asc, eq, isNull } from 'drizzle-orm'
 import { db } from '../../db/client.ts'
 import { IsoDay } from '../../lib/openapi.ts'
 import { witaDate } from '../../lib/time.ts'
 import { cohorts } from '../cohorts/schema.ts'
 import { courses } from '../courses/schema.ts'
-import { continuedAsSql } from '../students/classes.ts'
+import { stillInSql } from '../students/classes.ts'
 import { studentProfiles, students } from '../students/schema.ts'
 import { terms } from '../terms/schema.ts'
 import { MEETING_CHANGES, meetingViews } from './meetings.ts'
@@ -54,7 +54,7 @@ export async function myMeetingsAhead(userId: string): Promise<MyMeetingsAhead> 
     .innerJoin(courses, eq(courses.id, classOfferings.courseId))
     .innerJoin(cohorts, eq(cohorts.id, classOfferings.cohortId))
     .innerJoin(terms, eq(terms.id, classOfferings.termId))
-    .where(and(eq(students.userId, userId), eq(terms.isActive, true), isNull(terms.closedAt), isNull(classOfferings.cancelledAt), sql`(${enrollments.leftAt} is null or ${continuedAsSql} is not null)`))
+    .where(and(eq(students.userId, userId), eq(terms.isActive, true), isNull(terms.closedAt), isNull(classOfferings.cancelledAt), stillInSql))
     .orderBy(asc(classOfferings.id))
   const views = await meetingViews(db, rows.map((r) => r.id))
   const all = rows.flatMap((o) => (views.get(o.id) ?? []).map((m) => ({

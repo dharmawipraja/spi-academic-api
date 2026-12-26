@@ -64,6 +64,7 @@ test('overview says how teaching is going in the active semester', async () => {
     meeting(full.id, '2026-09-14'), // held, absensi not filled
     meeting(full.id, '2026-09-21', 'Nyepi'), // cancelled: not held
     meeting(full.id, '2099-01-05'), // still to come
+    { ...meeting(full.id, witaDate(new Date())), originalStartsAt: '00:00', startsAt: '00:00', endsAt: '00:30' }, // today's, even one that has started: counted from tomorrow
     meeting(cancelled.id, '2026-09-07'), // a cancelled class doesn't count
     meeting(bare.id, '2026-09-08'), // held, but its one row was added later and lists nobody that day: no absensi to ask for (SAK-101)
   ]).returning({ id: classMeetings.id }))

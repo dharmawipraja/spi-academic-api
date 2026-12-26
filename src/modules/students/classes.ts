@@ -101,6 +101,12 @@ export const continuedAsSql = sql<Level | null>`(select n.level from ${studentPr
   where ${statusThen} = 'in_house' and ${seatOf} limit 1)`
 
 /**
+ * For a row of `enrollments` in the outer query: the student is still in the class. They never left, or the row now counts
+ * for their later program (continuedAsSql). heldRow is wider: it keeps a row marked `status` whose student is away.
+ */
+export const stillInSql = sql<boolean>`(${enrollments.leftAt} is null or ${continuedAsSql} is not null)`
+
+/**
  * For a row of `enrollments` in the outer query marked `status`: the current status of the student's newest program, when
  * that is a later program than the row's (so a continued seat whose later program went on Cuti says Cuti, not Naik program); else null.
  * In a closed term: the newest program begun by its ends_on, and its status then (asOf).
@@ -210,7 +216,7 @@ export async function missingOwnClasses(tx: DbOrTx, profileId: string): Promise<
   const [last] = await tx.select({ semester: classOfferings.semester, academicYear: terms.academicYear, kind: terms.kind }).from(classOfferings)
     .innerJoin(terms, eq(terms.id, classOfferings.termId))
     .where(and(eq(classOfferings.cohortId, k.cohort_id), sql`${termRankSql('terms')} < ${rank}`))
-    .orderBy(desc(terms.academicYear), desc(terms.kind)).limit(1)
+    .orderBy(desc(termRankSql('terms'))).limit(1)
   // The student is In house, so the kelas has one (the plan's inHouse count)
   const semester = last ? nextKuliah({ rank: termRank(last), semester: last.semester }, rank, (await kelasPrograms(tx, [k.cohort_id])).get(k.cohort_id) ?? [], 1) : k.current_semester
   const [row] = await tx.execute<{ n: number }>(sql`select count(distinct pc.course_id)::int as n from ${curriculumPackages} p

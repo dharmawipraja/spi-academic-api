@@ -1,11 +1,12 @@
 import { z } from '@hono/zod-openapi'
-import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm'
+import { and, asc, eq, inArray, isNull } from 'drizzle-orm'
 import { db } from '../../db/client.ts'
 import { IsoDay } from '../../lib/openapi.ts'
+import { termRank } from '../../types.ts'
 import { users } from '../auth/schema.ts'
 import { cohorts } from '../cohorts/schema.ts'
 import { courses } from '../courses/schema.ts'
-import { continuedAsSql, continuedSpansSql } from '../students/classes.ts'
+import { continuedSpansSql, stillInSql } from '../students/classes.ts'
 import { studentProfiles, students } from '../students/schema.ts'
 import { terms } from '../terms/schema.ts'
 import { termView } from '../terms/service.ts'
@@ -58,7 +59,7 @@ export async function myAbsensi(userId: string, termId?: string): Promise<MyAbse
   const live = isNull(classOfferings.cancelledAt)
   const [rows, marks] = await Promise.all([
     db.select({ offeringId: enrollments.offeringId, source: enrollments.source, createdAt: enrollments.createdAt, leftAt: enrollments.leftAt, continuedSpans: continuedSpansSql,
-      stillIn: sql<boolean>`(${enrollments.leftAt} is null or ${continuedAsSql} is not null)` })
+      stillIn: stillInSql })
       .from(enrollments).innerJoin(classOfferings, eq(classOfferings.id, enrollments.offeringId)).where(and(live, inArray(enrollments.studentProfileId, ids))),
     db.select({ meetingId: meetingAttendance.meetingId, offeringId: classMeetings.offeringId, status: meetingAttendance.status })
       .from(meetingAttendance).innerJoin(classMeetings, eq(classMeetings.id, meetingAttendance.meetingId)).innerJoin(classOfferings, eq(classOfferings.id, classMeetings.offeringId))
@@ -82,7 +83,7 @@ export async function myAbsensi(userId: string, termId?: string): Promise<MyAbse
     return meetings.length || stillIn ? [{ ...o, meetings, stillIn }] : []
   })
   const mine = [...new Map(visible.map((o) => [o.term.id, o.term])).values()]
-    .sort((x, y) => y.academicYear - x.academicYear || (x.kind === y.kind ? 0 : x.kind === 'genap' ? -1 : 1))
+    .sort((x, y) => termRank(y) - termRank(x))
   const term = mine.find((t) => t.id === termId) ?? mine.find((t) => t.isActive) ?? mine.find((t) => t.startedAt !== null) ?? mine[0]
   if (!term) return { term: null, terms: [], items: [] }
   const shown = visible.filter((o) => o.term.id === term.id)

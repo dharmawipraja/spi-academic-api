@@ -133,12 +133,17 @@ test('a student sees only their own statuses, and one who moved kelas sees each 
 test('the semester switch lists only semesters with the student\'s classes; another semester shows its own, and staff and dosen can\'t call it (SAK-7)', async () => {
   const { staf, term, ayu } = await setup()
   const old = await makeTerm({ academicYear: 2025, kind: 'genap', closed: true })
-  const empty = await makeTerm({ academicYear: 2025, kind: 'ganjil', closed: true })
+  const older = await makeTerm({ academicYear: 2025, kind: 'ganjil', closed: true })
+  const empty = await makeTerm({ academicYear: 2024, kind: 'genap', closed: true })
   const mk = await makeCourse('MK101', 2)
-  const o = firstRow(await db.insert(classOfferings).values({ termId: old.id, cohortId: (await makeCohort({ intakeYear: 2025, label: 'A', code: 'FBS25A' })).id, courseId: mk.id, semester: 1 }).returning())
-  await db.insert(enrollments).values({ studentProfileId: ayu.profileId, offeringId: o.id, termId: old.id, courseId: mk.id, source: 'manual', createdAt: new Date('2026-02-01T00:00:00+08:00') })
+  const kelas25 = await makeCohort({ intakeYear: 2025, label: 'A', code: 'FBS25A' })
+  for (const [t, from] of [[older, '2025-08-01'], [old, '2026-02-01']] as const) {
+    const o = firstRow(await db.insert(classOfferings).values({ termId: t.id, cohortId: kelas25.id, courseId: mk.id, semester: 1 }).returning())
+    await db.insert(enrollments).values({ studentProfileId: ayu.profileId, offeringId: o.id, termId: t.id, courseId: mk.id, source: 'manual', createdAt: new Date(`${from}T00:00:00+08:00`) })
+  }
   const body = await mine(ayu)
-  expect(body.terms.map((t: { name: string }) => t.name)).toEqual(['Ganjil 2026/2027', 'Genap 2025/2026'])
+  // The newest first: Genap comes after the Ganjil of its year
+  expect(body.terms.map((t: { name: string }) => t.name)).toEqual(['Ganjil 2026/2027', 'Genap 2025/2026', 'Ganjil 2025/2026'])
   expect(body.term.id).toBe(term.id)
   const back = await mine(ayu, old.id)
   expect(back.term).toEqual({ id: old.id, name: 'Genap 2025/2026' })

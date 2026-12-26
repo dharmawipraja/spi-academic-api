@@ -152,7 +152,7 @@ export async function syncMeetings(tx: DbOrTx, offeringId: string, actor: Actor,
   // afternoon class, moving it, removing it (SAK-25) or creating it (SAK-46), but one that has begun keeps the dosen who
   // teaches it, who fills its absensi later
   const heldOf = new Map<string, boolean>()
-  for (const { m } of pairs) if (m) heldOf.set(m.id, m.date < today || (m.date === today && (hhmm(m.startsAt) <= time || (await hasAttendance(tx, m.id)))))
+  for (const { m } of pairs) if (m) heldOf.set(m.id, hasStarted(m, today, time) || (m.date === today && (await hasAttendance(tx, m.id))))
   // A dosen change reaches an edited or cancelled meeting to come that was still the old dosen's: its edit was the room,
   // time or date, not the dosen (SAK-88). One with a dosen pengganti, or already held, keeps its own
   if (previousDosen && !sameSet(previousDosen, dosen)) {
@@ -201,7 +201,7 @@ export async function syncMeetings(tx: DbOrTx, offeringId: string, actor: Actor,
           result.flagged++
         }
       } else if (!heldOf.get(m.id)) toRemove.push(m.id)
-    } else if (e && (e.originalDate > today || (e.originalDate === today && e.startsAt > time) || !movedAway)) toCreate.push(e)
+    } else if (e && (!movedAway || !hasStarted({ date: e.originalDate, startsAt: e.startsAt }, today, time))) toCreate.push(e)
   }
   if (toRemove.length) {
     await tx.delete(classMeetings).where(inArray(classMeetings.id, toRemove))
@@ -538,23 +538,28 @@ export async function deleteMeeting(id: string, actor: Actor): Promise<void> {
   })
 }
 
+/** Whether a meeting has started by `time` on `today` (WITA): on an earlier day, or today from its start time */
+const hasStarted = (m: { date: string; startsAt: string }, today: string, time: string): boolean =>
+  m.date < today || (m.date === today && hhmm(m.startsAt) <= time)
+
 /**
- * A meeting is still to come until it starts: a later day, or later today (WITA), as Ubah jadwal treats it. The switch-off
- * check (users/service.ts) and Pulihkan share it (audit 2026-12-09, SAK-81).
+ * The opposite of hasStarted, in SQL: a meeting is still to come until it starts. The switch-off check (users/service.ts)
+ * and Pulihkan share it (audit 2026-12-09, SAK-81).
  */
 export const stillToCome = (now: Date) => {
   const today = witaDate(now)
   return or(gt(classMeetings.date, today), and(eq(classMeetings.date, today), gt(classMeetings.startsAt, witaTime(now))))
 }
 
+/** A meeting dated after the day of Tutup semester (WITA): nobody can fill its absensi any more, so no count takes it (SAK-79) */
+export const afterTutup = (m: { date: string }, closedAt: Date | null): boolean => closedAt !== null && m.date > witaDate(closedAt)
+
 /**
  * Whether a meeting counts in the absensi recaps: once it has started (WITA) or has absensi, as Beranda dosen waits for its
- * start; never one dated after the day of Tutup, which nobody can fill any more (SAK-79). Cancelled ones are the caller's.
+ * start; never one after Tutup (afterTutup). Cancelled ones are the caller's.
  */
 export function meetingHappened(m: { date: string; startsAt: string }, hasAbsensi: boolean, closedAt: Date | null, now = new Date()): boolean {
-  if (closedAt && m.date > witaDate(closedAt)) return false
-  const today = witaDate(now)
-  return hasAbsensi || m.date < today || (m.date === today && hhmm(m.startsAt) <= witaTime(now))
+  return !afterTutup(m, closedAt) && (hasAbsensi || hasStarted(m, witaDate(now), witaTime(now)))
 }
 
 /** Dosen taken off this mata kuliah's meetings to come because they were switched off or lost the role (Pulihkan). */

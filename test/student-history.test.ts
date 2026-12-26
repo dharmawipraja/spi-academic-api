@@ -41,6 +41,18 @@ test('history lists every program, and classes only up to the entry viewed', asy
   expect(onD1.classes.map((c: { course: { code: string } }) => c.course.code)).toEqual(['MK101'])
 })
 
+test('history lists the newest semester first: a Genap before the Ganjil of its year', async () => {
+  const kelas = await makeCohort({ level: 'd2', intakeYear: 2026, label: 'A' })
+  const s = await makeStudent({ nim: '26FBS2001', jurusan: 'FBS', level: 'd2', cohortId: kelas.id })
+  for (const [academicYear, kind, code] of [[2026, 'ganjil', 'MK101'], [2027, 'ganjil', 'MK301'], [2026, 'genap', 'MK201']] as const) {
+    const term = await makeTerm({ academicYear, kind, closed: true })
+    const o = firstRow(await db.insert(classOfferings).values({ termId: term.id, cohortId: kelas.id, courseId: (await makeCourse(code)).id, semester: 1 }).returning())
+    await db.insert(enrollments).values({ studentProfileId: s.profileId, offeringId: o.id })
+  }
+  const { classes } = await (await history(s.profileId)).json()
+  expect(classes.map((c: { course: { code: string } }) => c.course.code)).toEqual(['MK301', 'MK201', 'MK101'])
+})
+
 test('history gives what each entry\'s asal is read from: the first one\'s program before the system, then the chain order', async () => {
   const cookie = await cookieFor(app)
   const s = await makeStudent({ nim: '25FBS1003', name: 'Citra', jurusan: 'FBS', level: 'd2', gender: 'p', intakeYear: 2025 })
