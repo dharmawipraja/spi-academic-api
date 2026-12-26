@@ -526,12 +526,12 @@ export async function resetMeeting(id: string, actor: Actor): Promise<Meeting> {
 }
 
 // Hapus pertemuan: gone for good, unlike Batalkan. One the weekly jadwal still has a row for leaves its week marked deleted,
-// so a rebuild doesn't make it again. One with absensi, materi or metode, the record that it was held, stays
+// so a rebuild doesn't make it again. One with absensi, materi, metode or catatan, the record that it was held, stays
 export async function deleteMeeting(id: string, actor: Actor): Promise<void> {
   await db.transaction(async (tx) => {
     const { m, termId, before } = await lockMeeting(tx, id)
     if (await hasAttendance(tx, id)) throw hasAttendanceError()
-    if (m.materi || m.metode) throw new AppError(409, 'MEETING_HAS_MATERI', 'Pertemuan ini sudah ada Materi Pokok atau Metode Pembelajarannya. Kosongkan keduanya dulu di Absensi.')
+    if (m.materi || m.metode || m.catatan) throw new AppError(409, 'MEETING_HAS_MATERI', 'Pertemuan ini sudah ada Materi Pokok, Metode Pembelajaran, atau Catatannya. Kosongkan semuanya dulu di Absensi.')
     if (await rowOf(tx, m, termId)) await tx.insert(deletedMeetings).values({ offeringId: m.offeringId, originalDate: m.originalDate, originalStartsAt: m.originalStartsAt }).onConflictDoNothing()
     await tx.delete(classMeetings).where(eq(classMeetings.id, id))
     await recordAudit({ actorId: actor.id, action: 'class_meeting.deleted', entityType: 'class_meeting', entityId: id, before: { ...before, offeringId: m.offeringId, originalDate: m.originalDate }, ip: actor.ip }, tx)

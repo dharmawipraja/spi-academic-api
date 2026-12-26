@@ -59,7 +59,7 @@ async function setup() {
     firstRow(await db.select().from(classMeetings).where(and(eq(classMeetings.offeringId, o.id), eq(classMeetings.date, date))))
   const mark = async (o: { id: string }, date: string, statuses: { studentProfileId: string; status: string }[], materi = 'Pengantar') => {
     const m = await meetingOn(o, date)
-    expect((await call(app, 'PUT', `/api/class-meetings/${m.id}/attendance`, { cookie: staf, json: { materi, metode: 'Ceramah', statuses } })).status).toBe(200)
+    expect((await call(app, 'PUT', `/api/class-meetings/${m.id}/attendance`, { cookie: staf, json: { materi, metode: 'Ceramah', catatan: 'Hanya untuk dosen', statuses } })).status).toBe(200)
   }
   await mark(mk201, '2026-10-05', [{ studentProfileId: ayu.profileId, status: 'hadir' }, { studentProfileId: budi.profileId, status: 'alpa' }, { studentProfileId: citra.profileId, status: 'izin' }], 'Pengantar akomodasi')
   await mark(mk201, '2026-10-12', [{ studentProfileId: ayu.profileId, status: 'sakit' }, { studentProfileId: budi.profileId, status: 'hadir' }])
@@ -103,6 +103,8 @@ test('a student sees their own absensi per mata kuliah: the dosen rekap\'s count
   const on = (i: MyItem, date: string) => i.meetings.find((m) => m.date === date)!
   expect(on(i201, '2026-10-05')).toMatchObject({ status: 'hadir', materi: 'Pengantar akomodasi', startsAt: '08:00', endsAt: '10:00', cancelled: false })
   expect(on(i201, '2026-10-12')).toMatchObject({ status: 'sakit', materi: 'Pengantar' })
+  // The dosen's Catatan and Metode Pembelajaran aren't the student's to read
+  expect(JSON.stringify(body)).not.toMatch(/Hanya untuk dosen|catatan|metode/)
   // A meeting the dosen hasn't filled for her has no status: belum diisi, not alpa, and it counts as empty
   expect(on(i201, '2026-11-16')).toMatchObject({ status: null, materi: null })
   expect(i201.counts.empty).toBe(i201.meetings.filter((m) => m.status === null && !m.cancelled).length)

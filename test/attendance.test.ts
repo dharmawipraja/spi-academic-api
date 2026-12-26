@@ -10,7 +10,7 @@ const app = createApp()
 
 // Absensi: one row per filled student per meeting
 
-test('a meeting with absensi can\'t be deleted, and materi is at most 1000 characters, metode 200', async () => {
+test('a meeting with absensi can\'t be deleted, and materi and catatan are at most 1000 characters, metode 200', async () => {
   const term = await makeTerm({ academicYear: 2027, kind: 'ganjil', isActive: true })
   const kelas = await makeCohort({ intakeYear: 2027, label: 'A' })
   const o = firstRow(await db.insert(classOfferings).values({ termId: term.id, cohortId: kelas.id, courseId: (await makeCourse('MK101', 3)).id, semester: 1 }).returning())
@@ -21,6 +21,7 @@ test('a meeting with absensi can\'t be deleted, and materi is at most 1000 chara
   await expect(ownerDb.execute(sql`delete from class_meetings where id = ${m.id}`)).rejects.toMatchObject({ cause: { constraint_name: 'meeting_attendance_meeting_id_class_meetings_id_fk' } })
   await expect(ownerDb.execute(sql`update class_meetings set materi = ${'x'.repeat(1001)} where id = ${m.id}`)).rejects.toMatchObject({ cause: { constraint_name: 'class_meetings_materi_length' } })
   await expect(ownerDb.execute(sql`update class_meetings set metode = ${'x'.repeat(201)} where id = ${m.id}`)).rejects.toMatchObject({ cause: { constraint_name: 'class_meetings_metode_length' } })
+  await expect(ownerDb.execute(sql`update class_meetings set catatan = ${'x'.repeat(1001)} where id = ${m.id}`)).rejects.toMatchObject({ cause: { constraint_name: 'class_meetings_catatan_length' } })
 })
 
 // A ganjil 2026 term runs 2026-08-01 to 2027-01-31. The clock (Date only; timers and the database keep theirs) is held
@@ -332,6 +333,28 @@ test('a save that would leave a filled meeting without Materi Pokok or Metode Pe
   await refused({ metode: null, statuses: [] }, 'Metode Pembelajaran')
 })
 
+// Catatan is optional (owner, 2026-12-26): for the dosen, Staf Akademik and Pimpinan, not for students
+test('Catatan is optional: saved, kept, emptied and audited on its own, but never without Materi Pokok and Metode Pembelajaran', async () => {
+  const { staf, enrol, meetingOn } = await setup()
+  const ayu = await enrol('Ayu', '26FBS1001')
+  const m = await meetingOn(HELD)
+  const statuses = [{ studentProfileId: ayu.profileId, status: 'hadir' }]
+  const catatanOf = async () => (await (await read(staf, m.id)).json()).meeting.catatan
+  // Alone it is half a record, as a status alone is
+  expect(await statusAndCode(await save(staf, m.id, { catatan: 'Proyektor rusak', statuses: [] }))).toEqual([400, 'MATERI_METODE_REQUIRED'])
+  expect((await save(staf, m.id, { ...NOTES, statuses })).status).toBe(200)
+  expect(await catatanOf()).toBeNull()
+  expect((await save(staf, m.id, { catatan: ' Proyektor rusak ', statuses: [] })).status).toBe(200)
+  // Not sent, so kept
+  expect((await save(staf, m.id, { statuses: [{ studentProfileId: ayu.profileId, status: 'izin' }] })).status).toBe(200)
+  expect(await catatanOf()).toBe('Proyektor rusak')
+  expect((await save(staf, m.id, { catatan: ' ', statuses: [] })).status).toBe(200)
+  expect(await catatanOf()).toBeNull()
+  const logs = [...(await ownerDb.execute(sql`select after->'catatan' as c from audit_logs where action = 'class_meeting.attendance_saved' and after ? 'catatan' order by created_at`))]
+  expect(logs).toEqual([{ c: { before: null, after: 'Proyektor rusak' } }, { c: { before: 'Proyektor rusak', after: null } }])
+  expect((await save(staf, m.id, { catatan: 'x'.repeat(1001), statuses: [] })).status).toBe(422)
+})
+
 test('absensi filled before the two were required asks for both at its next change', async () => {
   const { staf, enrol, meetingOn } = await setup()
   const ayu = await enrol('Ayu', '26FBS1001')
@@ -343,15 +366,15 @@ test('absensi filled before the two were required asks for both at its next chan
   expect((await save(staf, m.id, { ...NOTES, statuses })).status).toBe(200)
 })
 
-test('absensi filled on the wrong meeting can be emptied whole, statuses and both notes, and the meeting then deleted', async () => {
+test('absensi filled on the wrong meeting can be emptied whole, statuses, both notes and catatan, and the meeting then deleted', async () => {
   const { staf, enrol, meetingOn } = await setup()
   const ayu = await enrol('Ayu', '26FBS1001')
   const m = await meetingOn(HELD)
   const remove = () => call(app, 'DELETE', `/api/class-meetings/${m.id}`, { cookie: staf })
-  await save(staf, m.id, { ...NOTES, statuses: [{ studentProfileId: ayu.profileId, status: 'hadir' }] })
+  await save(staf, m.id, { ...NOTES, catatan: 'Salah kelas', statuses: [{ studentProfileId: ayu.profileId, status: 'hadir' }] })
   expect(await statusAndCode(await remove())).toEqual([409, 'MEETING_HAS_ATTENDANCE'])
-  const res = await save(staf, m.id, { materi: null, metode: null, statuses: [{ studentProfileId: ayu.profileId, status: null }] })
-  expect([res.status, await res.json()]).toMatchObject([200, { meeting: { materi: null, metode: null }, students: [{ status: null }] }])
+  const res = await save(staf, m.id, { materi: null, metode: null, catatan: null, statuses: [{ studentProfileId: ayu.profileId, status: null }] })
+  expect([res.status, await res.json()]).toMatchObject([200, { meeting: { materi: null, metode: null, catatan: null }, students: [{ status: null }] }])
   expect((await remove()).status).toBe(204)
 })
 

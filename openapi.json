@@ -2952,11 +2952,18 @@
                       "string",
                       "null"
                     ]
+                  },
+                  "catatan": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
                   }
                 },
                 "required": [
                   "materi",
-                  "metode"
+                  "metode",
+                  "catatan"
                 ]
               }
             ]
@@ -16435,7 +16442,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Absensi pertemuan: daftar mahasiswa dengan statusnya, Materi Pokok, Metode Pembelajaran, dan apakah bisa diisi sekarang",
+            "description": "Absensi pertemuan: daftar mahasiswa dengan statusnya, Materi Pokok, Metode Pembelajaran, Catatan, dan apakah bisa diisi sekarang",
             "content": {
               "application/json": {
                 "schema": {
@@ -16527,6 +16534,13 @@
                     ],
                     "maxLength": 200
                   },
+                  "catatan": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 1000
+                  },
                   "statuses": {
                     "type": "array",
                     "items": {
@@ -16567,7 +16581,7 @@
         },
         "responses": {
           "200": {
-            "description": "Absensi disimpan; yang tidak dikirim (mahasiswa, materi, metode) tetap, null mengosongkan",
+            "description": "Absensi disimpan; yang tidak dikirim (mahasiswa, materi, metode, catatan) tetap, null mengosongkan",
             "content": {
               "application/json": {
                 "schema": {
@@ -16892,7 +16906,7 @@
             }
           },
           "409": {
-            "description": "Pertemuan sudah ada absensinya (MEETING_HAS_ATTENDANCE) atau Materi Pokok atau Metode Pembelajarannya (MEETING_HAS_MATERI), semester sudah lewat atau mata kuliah dibatalkan",
+            "description": "Pertemuan sudah ada absensinya (MEETING_HAS_ATTENDANCE) atau Materi Pokok, Metode Pembelajaran, atau Catatannya (MEETING_HAS_MATERI), semester sudah lewat atau mata kuliah dibatalkan",
             "content": {
               "application/json": {
                 "schema": {
