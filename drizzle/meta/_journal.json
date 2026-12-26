@@ -260,6 +260,13 @@
       "when": 1798217713856,
       "tag": "0036_purple_longshot",
       "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1798251098491,
+      "tag": "0037_medical_stardust",
+      "breakpoints": true
     }
   ]
 }

@@ -25,8 +25,6 @@ export const wisudaOutcomeEnum = pgEnum('wisuda_outcome', ['hadir', 'tidak_hadir
 
 // One per Lulus program entry: the facts that carry over from one gelombang to the next. The fee
 // tick keeps its moment; who ticked it is in the audit log. Batal wisuda keeps its reason and moment.
-// The table still has lulus_via, always 'luluskan' and filled by its default (migration 0036). The release after the one
-// that added 0036 can drop it with its type: pnpm db:generate writes that drop.
 export const wisudaRecords = pgTable('wisuda_records', {
   id: uuid().primaryKey().defaultRandom(),
   studentProfileId: uuid().notNull().unique().references(() => studentProfiles.id, { onDelete: 'restrict' }),
