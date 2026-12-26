@@ -158,7 +158,7 @@ const PAGES = {
     const got = step('dosen_pertemuan', a, [{ path: `/api/class-meetings/${o.meeting.id}/attendance`, name: '/api/class-meetings/:id/attendance', json: true }])
     if (!got.ok) return false
     if (Math.random() < 0.5 && got.out[0] && got.out[0].editable) {
-      return step('dosen_pertemuan', a, [{ method: 'PUT', path: `/api/class-meetings/${o.meeting.id}/attendance`, name: 'PUT /api/class-meetings/:id/attendance', body: { statuses: o.meeting.marks.slice(0, 3) } }]).ok
+      return step('dosen_pertemuan', a, [{ method: 'PUT', path: `/api/class-meetings/${o.meeting.id}/attendance`, name: 'PUT /api/class-meetings/:id/attendance', body: { materi: 'Load', metode: 'Load', statuses: o.meeting.marks.slice(0, 3) } }]).ok
     }
     return true
   },

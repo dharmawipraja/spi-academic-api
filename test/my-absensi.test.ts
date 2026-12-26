@@ -57,9 +57,9 @@ async function setup() {
   await db.insert(cohortMemberships).values({ studentProfileId: budi.profileId, cohortId: b.id, startedAt: moved })
   const meetingOn = async (o: { id: string }, date: string) =>
     firstRow(await db.select().from(classMeetings).where(and(eq(classMeetings.offeringId, o.id), eq(classMeetings.date, date))))
-  const mark = async (o: { id: string }, date: string, statuses: { studentProfileId: string; status: string }[], materi?: string) => {
+  const mark = async (o: { id: string }, date: string, statuses: { studentProfileId: string; status: string }[], materi = 'Pengantar') => {
     const m = await meetingOn(o, date)
-    expect((await call(app, 'PUT', `/api/class-meetings/${m.id}/attendance`, { cookie: staf, json: { statuses, ...(materi ? { materi } : {}) } })).status).toBe(200)
+    expect((await call(app, 'PUT', `/api/class-meetings/${m.id}/attendance`, { cookie: staf, json: { materi, metode: 'Ceramah', statuses } })).status).toBe(200)
   }
   await mark(mk201, '2026-10-05', [{ studentProfileId: ayu.profileId, status: 'hadir' }, { studentProfileId: budi.profileId, status: 'alpa' }, { studentProfileId: citra.profileId, status: 'izin' }], 'Pengantar akomodasi')
   await mark(mk201, '2026-10-12', [{ studentProfileId: ayu.profileId, status: 'sakit' }, { studentProfileId: budi.profileId, status: 'hadir' }])
@@ -102,9 +102,9 @@ test('a student sees their own absensi per mata kuliah: the dosen rekap\'s count
   expect(i201.meetings.every((m) => m.date <= '2026-11-21')).toBe(true)
   const on = (i: MyItem, date: string) => i.meetings.find((m) => m.date === date)!
   expect(on(i201, '2026-10-05')).toMatchObject({ status: 'hadir', materi: 'Pengantar akomodasi', startsAt: '08:00', endsAt: '10:00', cancelled: false })
-  expect(on(i201, '2026-10-12')).toMatchObject({ status: 'sakit', materi: null })
+  expect(on(i201, '2026-10-12')).toMatchObject({ status: 'sakit', materi: 'Pengantar' })
   // A meeting the dosen hasn't filled for her has no status: belum diisi, not alpa, and it counts as empty
-  expect(on(i201, '2026-11-16').status).toBeNull()
+  expect(on(i201, '2026-11-16')).toMatchObject({ status: null, materi: null })
   expect(i201.counts.empty).toBe(i201.meetings.filter((m) => m.status === null && !m.cancelled).length)
   // Pertemuan numbers count up from the oldest, as on the dosen's list
   const numbered = i201.meetings.filter((m) => !m.cancelled).map((m) => m.number)
@@ -175,7 +175,7 @@ test('a student who continued to D2 in the same kelas sees each class once, its 
     expect((await call(app, 'PUT', `/api/class-offerings/${o.id}/slots`, { cookie: staf, json: { slots: [monday] } })).status).toBe(200)
   const o101 = firstRow(await db.select().from(classOfferings).where(and(eq(classOfferings.cohortId, a.id), eq(classOfferings.courseId, mk101.id))))
   const m = firstRow(await db.select().from(classMeetings).where(and(eq(classMeetings.offeringId, o101.id), eq(classMeetings.date, '2026-11-16'))))
-  expect((await call(app, 'PUT', `/api/class-meetings/${m.id}/attendance`, { cookie: staf, json: { statuses: [{ studentProfileId: d1.profileId, status: 'hadir' }] } })).status).toBe(200)
+  expect((await call(app, 'PUT', `/api/class-meetings/${m.id}/attendance`, { cookie: staf, json: { materi: 'Pengantar', metode: 'Ceramah', statuses: [{ studentProfileId: d1.profileId, status: 'hadir' }] } })).status).toBe(200)
   const items = (await mine(d1)).items as MyItem[]
   expect(items.map((i) => i.course.code)).toEqual(['MK101', 'MK102'])
   const sum = async (offeringId: string) => {

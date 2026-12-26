@@ -2946,10 +2946,17 @@
                       "string",
                       "null"
                     ]
+                  },
+                  "metode": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
                   }
                 },
                 "required": [
-                  "materi"
+                  "materi",
+                  "metode"
                 ]
               }
             ]
@@ -16428,7 +16435,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Absensi pertemuan: daftar mahasiswa dengan statusnya, Materi, dan apakah bisa diisi sekarang",
+            "description": "Absensi pertemuan: daftar mahasiswa dengan statusnya, Materi Pokok, Metode Pembelajaran, dan apakah bisa diisi sekarang",
             "content": {
               "application/json": {
                 "schema": {
@@ -16513,6 +16520,13 @@
                     ],
                     "maxLength": 1000
                   },
+                  "metode": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 200
+                  },
                   "statuses": {
                     "type": "array",
                     "items": {
@@ -16553,7 +16567,7 @@
         },
         "responses": {
           "200": {
-            "description": "Absensi disimpan; mahasiswa yang tidak dikirim tetap, null mengosongkan",
+            "description": "Absensi disimpan; yang tidak dikirim (mahasiswa, materi, metode) tetap, null mengosongkan",
             "content": {
               "application/json": {
                 "schema": {
@@ -16563,7 +16577,7 @@
             }
           },
           "400": {
-            "description": "Ada mahasiswa yang tidak terdaftar di pertemuan ini (NOT_ON_LIST)",
+            "description": "Ada mahasiswa yang tidak terdaftar di pertemuan ini (NOT_ON_LIST), atau hasilnya terisi tanpa Materi Pokok atau Metode Pembelajaran (MATERI_METODE_REQUIRED)",
             "content": {
               "application/json": {
                 "schema": {
@@ -16878,7 +16892,7 @@
             }
           },
           "409": {
-            "description": "Pertemuan sudah ada absensinya (MEETING_HAS_ATTENDANCE) atau materinya (MEETING_HAS_MATERI), semester sudah lewat atau mata kuliah dibatalkan",
+            "description": "Pertemuan sudah ada absensinya (MEETING_HAS_ATTENDANCE) atau Materi Pokok atau Metode Pembelajarannya (MEETING_HAS_MATERI), semester sudah lewat atau mata kuliah dibatalkan",
             "content": {
               "application/json": {
                 "schema": {

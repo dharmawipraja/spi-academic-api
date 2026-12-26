@@ -357,14 +357,14 @@ export async function seedScenario(db: Db) {
     if (r.changed !== 1) throw new Error(`Latihan wisuda action skipped: ${JSON.stringify(r.skipped)}`)
   }
 
-  // Absensi on the first held meetings of FBS A's classes, mixed statuses and a Materi, so the Pertemuan list's fill
-  // states and the Rekap absensi have something to show
+  // Absensi on the first held meetings of FBS A's classes, mixed statuses, a Materi Pokok and a Metode Pembelajaran, so
+  // the Pertemuan list's fill states and the Rekap absensi have something to show
   const PATTERN = ['hadir', 'hadir', 'hadir', 'izin', 'hadir', 'sakit', 'hadir', 'alpa'] as const
   for (const o of await db.select({ id: classOfferings.id }).from(classOfferings).where(eq(classOfferings.cohortId, kelas.FBSA))) {
     const held = (await db.select().from(schema.classMeetings).where(eq(schema.classMeetings.offeringId, o.id)).orderBy(schema.classMeetings.date)).filter((m) => m.date <= today).slice(0, 3)
     const listed = await db.select({ id: enrollments.studentProfileId }).from(enrollments).where(and(eq(enrollments.offeringId, o.id), isNull(enrollments.leftAt)))
     for (const [n, m] of held.entries()) {
-      await db.update(schema.classMeetings).set({ materi: `Materi pertemuan ${n + 1}` }).where(eq(schema.classMeetings.id, m.id))
+      await db.update(schema.classMeetings).set({ materi: `Materi pertemuan ${n + 1}`, metode: 'Ceramah dan praktik' }).where(eq(schema.classMeetings.id, m.id))
       if (listed.length) await db.insert(schema.meetingAttendance).values(listed.map((s, i) => ({ meetingId: m.id, studentProfileId: s.id, status: defined(PATTERN[(i + n) % PATTERN.length], 'status') })))
     }
   }

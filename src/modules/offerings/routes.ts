@@ -431,7 +431,7 @@ const deleteMeetingRoute = createRoute({
   method: 'delete',
   path: '/{id}',
   request: { params: IdParam },
-  responses: { 204: { description: 'Pertemuan dihapus dan tidak dibuat lagi saat jadwal disimpan' }, ...meetingErrors, 409: errors('Pertemuan sudah ada absensinya (MEETING_HAS_ATTENDANCE) atau materinya (MEETING_HAS_MATERI), semester sudah lewat atau mata kuliah dibatalkan') },
+  responses: { 204: { description: 'Pertemuan dihapus dan tidak dibuat lagi saat jadwal disimpan' }, ...meetingErrors, 409: errors('Pertemuan sudah ada absensinya (MEETING_HAS_ATTENDANCE) atau Materi Pokok atau Metode Pembelajarannya (MEETING_HAS_MATERI), semester sudah lewat atau mata kuliah dibatalkan') },
 })
 
 // Absensi: Staf Akademik on any meeting, a dosen on a meeting they are a dosen of (404 otherwise)
@@ -442,7 +442,7 @@ const getAttendanceRoute = createRoute({
   method: 'get',
   path: '/{id}/attendance',
   request: { params: IdParam },
-  responses: { 200: { content: json(AttendanceView), description: 'Absensi pertemuan: daftar mahasiswa dengan statusnya, Materi, dan apakah bisa diisi sekarang' }, ...authErrors, 404: errors('Pertemuan tidak ditemukan (MEETING_NOT_FOUND)'), 422: errors('Data tidak valid') },
+  responses: { 200: { content: json(AttendanceView), description: 'Absensi pertemuan: daftar mahasiswa dengan statusnya, Materi Pokok, Metode Pembelajaran, dan apakah bisa diisi sekarang' }, ...authErrors, 404: errors('Pertemuan tidak ditemukan (MEETING_NOT_FOUND)'), 422: errors('Data tidak valid') },
 })
 const saveAttendanceRoute = createRoute({
   ...attendance,
@@ -450,12 +450,12 @@ const saveAttendanceRoute = createRoute({
   path: '/{id}/attendance',
   request: {
     params: IdParam,
-    body: { content: json(z.object({ materi: z.string().max(1000).nullable().optional(), statuses: z.array(z.object({ studentProfileId: z.uuid(), status: AttendanceStatusSchema.nullable() })).max(200) })), required: true },
+    body: { content: json(z.object({ materi: z.string().max(1000).nullable().optional(), metode: z.string().max(200).nullable().optional(), statuses: z.array(z.object({ studentProfileId: z.uuid(), status: AttendanceStatusSchema.nullable() })).max(200) })), required: true },
   },
   responses: {
-    200: { content: json(AttendanceView), description: 'Absensi disimpan; mahasiswa yang tidak dikirim tetap, null mengosongkan' },
+    200: { content: json(AttendanceView), description: 'Absensi disimpan; yang tidak dikirim (mahasiswa, materi, metode) tetap, null mengosongkan' },
     ...authErrors,
-    400: errors('Ada mahasiswa yang tidak terdaftar di pertemuan ini (NOT_ON_LIST)'),
+    400: errors('Ada mahasiswa yang tidak terdaftar di pertemuan ini (NOT_ON_LIST), atau hasilnya terisi tanpa Materi Pokok atau Metode Pembelajaran (MATERI_METODE_REQUIRED)'),
     404: errors('Pertemuan tidak ditemukan (MEETING_NOT_FOUND)'),
     409: errors('Semester sudah lewat (TERM_CLOSED) atau belum dimulai (TERM_NOT_STARTED), mata kuliah dibatalkan (CLASS_CANCELLED), pertemuan dibatalkan (MEETING_CANCELLED) atau belum berlangsung (MEETING_NOT_HELD)'),
     422: errors('Data tidak valid'),

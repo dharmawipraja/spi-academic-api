@@ -551,7 +551,7 @@ test('a meeting the jadwal no longer has is deleted without a mark: its weekday 
   expect(await meetings(id)).toHaveLength(27)
 })
 
-test('Hapus pertemuan refuses one with absensi or materi, one of a closed semester, and anyone but Staf Akademik', async () => {
+test('Hapus pertemuan refuses one with absensi, materi or metode, one of a closed semester, and anyone but Staf Akademik', async () => {
   const { id, m, cookie, term } = await firstMeeting()
   const kept = async (as: string, want: unknown[]) => {
     expect(await statusAndCode(await remove(as, m.id))).toEqual(want)
@@ -560,7 +560,9 @@ test('Hapus pertemuan refuses one with absensi or materi, one of a closed semest
   await kept(await cookieFor(app, 'admin_sistem'), [403, 'FORBIDDEN'])
   await db.update(classMeetings).set({ materi: 'Mise en place' }).where(eq(classMeetings.id, m.id))
   await kept(cookie, [409, 'MEETING_HAS_MATERI'])
-  await db.update(classMeetings).set({ materi: null }).where(eq(classMeetings.id, m.id))
+  await db.update(classMeetings).set({ materi: null, metode: 'Praktik' }).where(eq(classMeetings.id, m.id))
+  await kept(cookie, [409, 'MEETING_HAS_MATERI'])
+  await db.update(classMeetings).set({ metode: null }).where(eq(classMeetings.id, m.id))
   const student = await makeStudent({ nim: '27FBS2001', jurusan: 'FBS', level: 'd2' })
   await db.insert(meetingAttendance).values({ meetingId: m.id, studentProfileId: student.profileId, status: 'hadir' })
   await kept(cookie, [409, 'MEETING_HAS_ATTENDANCE'])

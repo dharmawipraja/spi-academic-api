@@ -1,0 +1,2 @@
+ALTER TABLE "class_meetings" ADD COLUMN "metode" text;--> statement-breakpoint
+ALTER TABLE "class_meetings" ADD CONSTRAINT "class_meetings_metode_length" CHECK ("class_meetings"."metode" is null or char_length("class_meetings"."metode") <= 200);

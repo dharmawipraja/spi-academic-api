@@ -94,7 +94,7 @@ async function measure(out: string, runs: number) {
     { name: 'Pengguna list', role: 'admin', path: '/api/users?pageSize=100' },
     { name: 'Status massal preview, every In house', role: 'staf', method: 'POST', path: '/api/students/bulk-status/preview', body: { target: { filter: { status: ['in_house'] } }, status: 'cuti', reason: 'Perf' } },
     { name: 'Aktifkan akun login preview, all', role: 'staf', method: 'POST', path: '/api/students/login-activation/preview', body: { target: { filter: {} } } },
-    { name: 'Save meeting absensi (same marks)', role: 'staf', method: 'PUT', path: `/api/class-meetings/${meeting.id}/attendance`, body: { statuses: marks.map((m) => ({ studentProfileId: m.student_profile_id, status: m.status })) } },
+    { name: 'Save meeting absensi (same marks)', role: 'staf', method: 'PUT', path: `/api/class-meetings/${meeting.id}/attendance`, body: { materi: 'Perf', metode: 'Perf', statuses: marks.map((m) => ({ studentProfileId: m.student_profile_id, status: m.status })) } },
     { name: 'Save nilai sheet (same scores)', role: 'staf', method: 'PUT', path: `/api/class-offerings/${offering.id}/nilai`, body: { rows: enrolled.map((e) => ({ enrollmentId: e.id, scores: {} })) } },
   ]
 

@@ -211,7 +211,7 @@ test('after a mid-semester Lanjut program the student keeps their seat in the sh
   expect(read.status, await read.clone().text()).toBe(200)
   const listed = (await read.json()).students
   expect(listed.map((r: { studentProfileId: string }) => r.studentProfileId)).toEqual([d1.profileId])
-  const saved = await call(app, 'PUT', `/api/class-meetings/${m.id}/attendance`, { cookie, json: { statuses: [{ studentProfileId: d1.profileId, status: 'hadir' }] } })
+  const saved = await call(app, 'PUT', `/api/class-meetings/${m.id}/attendance`, { cookie, json: { materi: 'Pengantar', metode: 'Ceramah', statuses: [{ studentProfileId: d1.profileId, status: 'hadir' }] } })
   expect(saved.status).toBe(200)
   const rekap = await (await call(app, 'GET', `/api/class-offerings/${row.offeringId}/attendance-summary`, { cookie })).json()
   expect(rekap.items.map((r: { studentProfileId: string; hadir: number }) => [r.studentProfileId, r.hadir])).toEqual([[d1.profileId, 1]])

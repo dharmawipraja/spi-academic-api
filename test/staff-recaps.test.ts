@@ -87,7 +87,7 @@ async function kelasWithAbsensi() {
   await db.insert(cohortMemberships).values({ studentProfileId: budi.profileId, cohortId: b.id, startedAt: moved })
   const mark = async (o: { id: string }, date: string, statuses: { studentProfileId: string; status: string }[]) => {
     const m = firstRow(await db.select().from(classMeetings).where(and(eq(classMeetings.offeringId, o.id), eq(classMeetings.date, date))))
-    expect((await call(app, 'PUT', `/api/class-meetings/${m.id}/attendance`, { cookie: staf, json: { statuses } })).status).toBe(200)
+    expect((await call(app, 'PUT', `/api/class-meetings/${m.id}/attendance`, { cookie: staf, json: { materi: 'Pengantar', metode: 'Ceramah', statuses } })).status).toBe(200)
   }
   await mark(mk201, '2026-10-05', [{ studentProfileId: ayu.profileId, status: 'hadir' }, { studentProfileId: budi.profileId, status: 'alpa' }])
   await mark(mk201, '2026-10-12', [{ studentProfileId: ayu.profileId, status: 'sakit' }, { studentProfileId: budi.profileId, status: 'hadir' }])

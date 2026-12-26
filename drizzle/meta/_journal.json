@@ -267,6 +267,13 @@
       "when": 1798251098491,
       "tag": "0037_medical_stardust",
       "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1798287332635,
+      "tag": "0038_quick_kang",
+      "breakpoints": true
     }
   ]
 }

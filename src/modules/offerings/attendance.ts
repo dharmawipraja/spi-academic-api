@@ -21,23 +21,23 @@ import { READ_ONLY_REASON } from './service.ts'
 export const AttendanceStatusSchema = z.enum(attendanceStatusEnum.enumValues)
 const AttendanceRow = z.object({ studentProfileId: z.string(), nim: z.string(), name: z.string(), status: AttendanceStatusSchema.nullable() })
 export const AttendanceView = z.object({
-  meeting: WeekMeeting.extend({ materi: z.string().nullable() }),
+  meeting: WeekMeeting.extend({ materi: z.string().nullable(), metode: z.string().nullable() }),
   // Fillable now; when not, readOnlyReason says why (closed semester, cancelled, not held yet)
   editable: z.boolean(),
   readOnlyReason: z.string().nullable(),
   students: z.array(AttendanceRow),
 }).openapi('AttendanceView')
 export type AttendanceView = z.infer<typeof AttendanceView>
-type AttendanceInput = { materi?: string | null; statuses: { studentProfileId: string; status: AttendanceStatus | null }[] }
+type AttendanceInput = { materi?: string | null; metode?: string | null; statuses: { studentProfileId: string; status: AttendanceStatus | null }[] }
 
 const meetingNotFound = () => new AppError(404, 'MEETING_NOT_FOUND', 'Pertemuan tidak ditemukan')
 const isStaff = (viewer: SessionUser) => viewer.roles.includes('staf_akademik')
 
-type MeetingFacts = { id: string; offeringId: string; date: string; cancelledReason: string | null; materi: string | null; termStartsOn: string | null; termClosed: boolean; termStarted: boolean; offeringCancelled: boolean }
+type MeetingFacts = { id: string; offeringId: string; date: string; cancelledReason: string | null; materi: string | null; metode: string | null; termStartsOn: string | null; termClosed: boolean; termStarted: boolean; offeringCancelled: boolean }
 
 async function factsOf(tx: DbOrTx, meetingId: string): Promise<MeetingFacts | undefined> {
   const [r] = await tx.select({
-    id: classMeetings.id, offeringId: classMeetings.offeringId, date: classMeetings.date, cancelledReason: classMeetings.cancelledReason, materi: classMeetings.materi,
+    id: classMeetings.id, offeringId: classMeetings.offeringId, date: classMeetings.date, cancelledReason: classMeetings.cancelledReason, materi: classMeetings.materi, metode: classMeetings.metode,
     termStartsOn: terms.startsOn, closedAt: terms.closedAt, startedAt: terms.startedAt, isActive: terms.isActive, offeringCancelledAt: classOfferings.cancelledAt,
   }).from(classMeetings).innerJoin(classOfferings, eq(classOfferings.id, classMeetings.offeringId)).innerJoin(terms, eq(terms.id, classOfferings.termId))
     .where(eq(classMeetings.id, meetingId))
@@ -97,7 +97,7 @@ async function viewOf(tx: DbOrTx, meetingId: string, today: string): Promise<Att
   const f = (await factsOf(tx, meetingId))!
   const meeting = (await meetingWithOffering(tx, meetingId))!
   const reason = readOnlyReason(f, today)
-  return { meeting: { ...meeting, materi: f.materi }, editable: reason === null, readOnlyReason: reason, students: await attendanceRoster(tx, f) }
+  return { meeting: { ...meeting, materi: f.materi, metode: f.metode }, editable: reason === null, readOnlyReason: reason, students: await attendanceRoster(tx, f) }
 }
 
 // Pimpinan reads any meeting's absensi, read-only (owner, 2026-11-30); a write still needs canFill
@@ -110,7 +110,9 @@ export async function getAttendance(meetingId: string, viewer: SessionUser): Pro
 }
 
 /**
- * Save a meeting's absensi: the statuses sent (null empties a row; students not sent keep theirs) and the Materi note.
+ * Save a meeting's absensi: the statuses sent (null empties a row; students not sent keep theirs), Materi Pokok and Metode
+ * Pembelajaran. The two are required (owner, 2026-12-26): what the save leaves holds both, or nothing at all, so absensi
+ * filled on the wrong meeting can still be emptied (Hapus and Batalkan ask for that).
  * Locks the mata kuliah row, as every class write does, then the meeting.
  */
 export async function saveAttendance(meetingId: string, input: AttendanceInput, viewer: SessionUser, actor: Actor): Promise<AttendanceView> {
@@ -133,6 +135,17 @@ export async function saveAttendance(meetingId: string, input: AttendanceInput, 
     if (input.statuses.some((s) => !before.has(s.studentProfileId))) {
       throw new AppError(400, 'NOT_ON_LIST', 'Ada mahasiswa yang tidak terdaftar di pertemuan ini. Muat ulang halaman.')
     }
+    // Only when sent: a save of statuses alone leaves what someone else may have just written
+    const noteOf = (sent: string | null | undefined, was: string | null) => (sent === undefined ? was : sent?.trim() || null)
+    const materi = noteOf(input.materi, f.materi)
+    const metode = noteOf(input.metode, f.metode)
+    const statuses = new Map([...before, ...input.statuses.map((s) => [s.studentProfileId, s.status] as const)])
+    const missing = [...(materi ? [] : ['Materi Pokok']), ...(metode ? [] : ['Metode Pembelajaran'])]
+    if (missing.length && (materi || metode || [...statuses.values()].some((s) => s !== null))) {
+      // The page asks for both itself, so this is read mostly on one opened before it had them
+      throw new AppError(400, 'MATERI_METODE_REQUIRED', `Isi ${missing.join(' dan ')} dulu. Kalau kolomnya tidak ada, muat ulang halaman.`)
+    }
+
     const changed: { studentProfileId: string; before: AttendanceStatus | null; after: AttendanceStatus | null }[] = []
     for (const s of new Map(input.statuses.map((x) => [x.studentProfileId, x.status]))) {
       const [studentProfileId, after] = s
@@ -146,14 +159,17 @@ export async function saveAttendance(meetingId: string, input: AttendanceInput, 
       }
       changed.push({ studentProfileId, before: was, after })
     }
-    // Materi only when sent: a save of statuses alone leaves the note someone else may have just written
-    const materi = input.materi === undefined ? f.materi : input.materi?.trim() || null
     const materiChanged = materi !== f.materi
-    if (materiChanged) await tx.update(classMeetings).set({ materi, updatedAt: new Date() }).where(eq(classMeetings.id, meetingId))
-    if (changed.length || materiChanged) {
+    const metodeChanged = metode !== f.metode
+    if (materiChanged || metodeChanged) await tx.update(classMeetings).set({ materi, metode, updatedAt: new Date() }).where(eq(classMeetings.id, meetingId))
+    if (changed.length || materiChanged || metodeChanged) {
       await recordAudit({
         actorId: actor.id, action: 'class_meeting.attendance_saved', entityType: 'class_meeting', entityId: meetingId,
-        after: { ...(changed.length ? { students: changed } : {}), ...(materiChanged ? { materi: { before: f.materi, after: materi } } : {}) },
+        after: {
+          ...(changed.length ? { students: changed } : {}),
+          ...(materiChanged ? { materi: { before: f.materi, after: materi } } : {}),
+          ...(metodeChanged ? { metode: { before: f.metode, after: metode } } : {}),
+        },
         ip: actor.ip,
       }, tx)
     }

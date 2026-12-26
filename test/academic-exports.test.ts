@@ -65,7 +65,7 @@ test('one kelas kuliah downloads its absensi rekap and nilai, one row per studen
   const ayu = await enrol('Ayu', '26FBS1001')
   const budi = await enrol('Budi', '26FBS1002', true)
   const m = firstRow(await db.select().from(classMeetings).where(and(eq(classMeetings.offeringId, o.id), eq(classMeetings.date, '2026-10-05'))))
-  expect((await call(app, 'PUT', `/api/class-meetings/${m.id}/attendance`, { cookie: staf, json: { statuses: [{ studentProfileId: ayu.profileId, status: 'hadir' }, { studentProfileId: budi.profileId, status: 'alpa' }] } })).status).toBe(200)
+  expect((await call(app, 'PUT', `/api/class-meetings/${m.id}/attendance`, { cookie: staf, json: { materi: 'Pengantar', metode: 'Ceramah', statuses: [{ studentProfileId: ayu.profileId, status: 'hadir' }, { studentProfileId: budi.profileId, status: 'alpa' }] } })).status).toBe(200)
   const all80 = { kehadiran: 80, tugas: 80, sikap: 80, praktik: 80, ujian: 80 }
   expect((await call(app, 'PUT', `/api/class-offerings/${o.id}/nilai`, { cookie: staf, json: { rows: [{ enrollmentId: ayu.enrollmentId, scores: all80 }, { enrollmentId: budi.enrollmentId, scores: { tugas: 70 } }] } })).status).toBe(200)
 
@@ -96,7 +96,7 @@ test('a class\'s students are in NIM order on every page and in every file, what
     ids.push(s.profileId)
   }
   const m = firstRow(await db.select().from(classMeetings).where(and(eq(classMeetings.offeringId, o.id), eq(classMeetings.date, '2026-10-05'))))
-  expect((await call(app, 'PUT', `/api/class-meetings/${m.id}/attendance`, { cookie: staf, json: { statuses: ids.map((studentProfileId) => ({ studentProfileId, status: 'hadir' })) } })).status).toBe(200)
+  expect((await call(app, 'PUT', `/api/class-meetings/${m.id}/attendance`, { cookie: staf, json: { materi: 'Pengantar', metode: 'Ceramah', statuses: ids.map((studentProfileId) => ({ studentProfileId, status: 'hadir' })) } })).status).toBe(200)
   await db.delete(enrollments).where(eq(enrollments.studentProfileId, defined(ids[1], 'Budi')))
 
   const nims = (rows: { nim: string }[]) => rows.map((r) => r.nim)

@@ -120,14 +120,17 @@ export const classMeetings = pgTable('class_meetings', {
   keptExtra: boolean().notNull().default(false),
   // A make-up (kuliah pengganti) of a date that was cancelled: why that date was cancelled, for "Pengganti dari ... (Nyepi)"
   makeUpReason: text(),
-  // Berita acara: what was taught, written with the absensi
+  // Berita acara: what was taught (Materi Pokok) and how (Metode Pembelajaran), written with the absensi. Required there
+  // since 2026-12-26 (saveAttendance), so a meeting filled before that can have neither
   materi: text(),
+  metode: text(),
   createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
 }, (t) => [
   check('class_meetings_time_order', sql`${t.endsAt} > ${t.startsAt}`),
   check('class_meetings_reason', sql`${t.cancelledReason} is null or btrim(${t.cancelledReason}) <> ''`),
   check('class_meetings_materi_length', sql`${t.materi} is null or char_length(${t.materi}) <= 1000`),
+  check('class_meetings_metode_length', sql`${t.metode} is null or char_length(${t.metode}) <= 200`),
   index('class_meetings_offering_date').on(t.offeringId, t.date),
   index('class_meetings_date').on(t.date),
 ])
