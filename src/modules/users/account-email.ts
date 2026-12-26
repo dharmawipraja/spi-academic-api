@@ -11,7 +11,7 @@ const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt
 
 type Account = { name: string; email: string; temporaryPassword: string; loginUrl: string }
 
-// The words that differ between a pegawai's new account and a student's Aktifkan akun login
+// The words that differ between a pegawai's new account, a reset by Admin Sistem and a student's Aktifkan akun login
 type Copy = { subject: string; intro: string; idLabel: string; idValue: (a: Account) => string; expiry: string; notYou: string; from: string }
 const PEGAWAI: Copy = {
   subject: 'Akun SPI Portal Anda sudah dibuat',
@@ -22,10 +22,19 @@ const PEGAWAI: Copy = {
   notYou: 'Bila Anda tidak bekerja di SPI Bali, abaikan email ini dan balas untuk memberi tahu kami.',
   from: 'Admin Sistem SPI Bali',
 }
+/** Reset Kata Sandi in Pengguna: the account is not new, so its owner is told what happened to their password */
+export const PASSWORD_RESET: Copy = {
+  ...PEGAWAI,
+  subject: 'Kata sandi SPI Portal Anda direset',
+  intro: 'Admin Sistem mereset kata sandi akun SPI Portal Anda, jadi kata sandi lama tidak berlaku lagi. Masuk dengan data berikut:',
+  expiry: 'Kata sandi sementara ini berlaku 7 hari. Setelah masuk, Anda akan diminta membuat kata sandi baru, dan kata sandi sementara ini tidak berlaku lagi.',
+  notYou: 'Bila Anda tidak meminta reset ini, balas email ini untuk memberi tahu kami.',
+}
 
 /**
- * A new account's sign-in email, in the shape Google Workspace and Microsoft 365 send when an admin adds a user: where
- * to sign in, the username and temporary password, that it must be changed at first sign-in, and how to spot a fake.
+ * The sign-in email for a new account or a reset password, in the shape Google Workspace and Microsoft 365 send when an
+ * admin adds a user: where to sign in, the username and temporary password, that it must be changed at first sign-in,
+ * and how to spot a fake.
  * Plain text plus a simple HTML version with inline styles only, no images or tracking.
  * shortcut: the password itself travels by email; a one-time set-password link would keep it out of inboxes. Switch if accounts get phished.
  */
@@ -82,14 +91,14 @@ function temporaryPasswordEmail(a: Account, c: Copy = PEGAWAI): Omit<Mail, 'to'>
 }
 
 /**
- * Emails a new account's temporary password to the account's own address. Never throws: the account exists either way,
- * and the admin still sees the password once, so a failed email only means handing it over by hand.
+ * Emails a temporary password, a new account's or a reset's, to the account's own address. Never throws: the password is
+ * saved either way, and the admin still sees it once, so a failed email only means handing it over by hand.
  */
-export async function emailTemporaryPassword(account: { userId: string; name: string; email: string }, temporaryPassword: string): Promise<EmailStatus> {
+export async function emailTemporaryPassword(account: { userId: string; name: string; email: string }, temporaryPassword: string, copy: Copy = PEGAWAI): Promise<EmailStatus> {
   const mailer = getMailer()
   if (!mailer) return 'not_configured'
   try {
-    await mailer.send({ to: account.email, ...temporaryPasswordEmail({ ...account, temporaryPassword, loginUrl: `${env.APP_ORIGIN}/login` }) })
+    await mailer.send({ to: account.email, ...temporaryPasswordEmail({ ...account, temporaryPassword, loginUrl: `${env.APP_ORIGIN}/login` }, copy) })
     logger.info({ userId: account.userId }, 'temporary password emailed')
     return 'sent'
   } catch (err) {

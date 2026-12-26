@@ -8907,6 +8907,27 @@
           "mustChangePassword",
           "createdAt"
         ]
+      },
+      "PasswordReset": {
+        "type": "object",
+        "properties": {
+          "temporaryPassword": {
+            "type": "string"
+          },
+          "emailStatus": {
+            "type": "string",
+            "enum": [
+              "sent",
+              "failed",
+              "not_configured",
+              "not_requested"
+            ]
+          }
+        },
+        "required": [
+          "temporaryPassword",
+          "emailStatus"
+        ]
       }
     },
     "parameters": {}
@@ -25945,21 +25966,29 @@
             "in": "path"
           }
         ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "sendEmail": {
+                    "type": "boolean",
+                    "default": false
+                  }
+                }
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
-            "description": "Kata sandi sementara, hanya tampil sekali",
+            "description": "Kata sandi sementara, hanya tampil sekali. emailStatus: sent, failed (kata sandi tetap direset), not_configured (Gmail belum diatur), atau not_requested",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "properties": {
-                    "temporaryPassword": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "temporaryPassword"
-                  ]
+                  "$ref": "#/components/schemas/PasswordReset"
                 }
               }
             }
@@ -26005,7 +26034,7 @@
             }
           },
           "409": {
-            "description": "Akun mahasiswa: kata sandinya hanya dikirim ke email lewat Aktifkan akun login",
+            "description": "Akun mahasiswa: kata sandinya hanya dikirim ke email lewat Aktifkan akun login (STUDENT_PASSWORD_BY_EMAIL), atau sendEmail untuk akun tanpa email (NO_EMAIL)",
             "content": {
               "application/json": {
                 "schema": {

@@ -14,7 +14,7 @@ import { createUserAccount, resetUserPassword } from '../modules/users/service.t
 export async function seedAdmin(input: { email: string; name: string }): Promise<{ temporaryPassword: string; reset: boolean }> {
   const [admin] = await db.select({ id: users.id }).from(users).innerJoin(userRoles, and(eq(userRoles.userId, users.id), eq(userRoles.role, 'admin_sistem')))
     .where(eq(users.email, normalizeEmail(input.email)))
-  if (admin) return { ...(await resetUserPassword(admin.id, { id: null, ip: null })), reset: true }
+  if (admin) return { ...(await resetUserPassword(admin.id, {}, { id: null, ip: null })), reset: true }
   const { temporaryPassword } = await createUserAccount({ ...input, roles: ['admin_sistem'] }, { id: null, ip: null })
   return { temporaryPassword, reset: false }
 }

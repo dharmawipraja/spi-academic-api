@@ -5,6 +5,7 @@ import { z } from '@hono/zod-openapi'
 import { db } from '../../db/client.ts'
 import type { DbOrTx } from '../../db/client.ts'
 import { AppError } from '../../lib/errors.ts'
+import { getMailer } from '../../lib/gmail.ts'
 import { pgError } from '../../db/errors.ts'
 import { UNUSABLE_PASSWORD_HASH, newTemporaryPassword } from '../../lib/passwords.ts'
 import { EMPLOYEE_ROLES, ROLES } from '../../types.ts'
@@ -13,8 +14,8 @@ import { recordAudit } from '../audit/service.ts'
 import { normalizeEmail } from '../auth/identifier.ts'
 import { userRoles, users } from '../auth/schema.ts'
 import { revokeUserSessions } from '../auth/sessions.ts'
-import { noticeOldAddress } from './account-email.ts'
-import type { OldAddressNotice } from './account-email.ts'
+import { PASSWORD_RESET, emailTemporaryPassword, noticeOldAddress } from './account-email.ts'
+import type { EmailStatus, OldAddressNotice } from './account-email.ts'
 import { magang } from '../magang/schema.ts'
 import { studentProfiles, students } from '../students/schema.ts'
 import { cohorts } from '../cohorts/schema.ts'
@@ -248,25 +249,31 @@ export async function setUserRoles(id: string, roles: Role[], actor: Actor): Pro
   })
 }
 
-export async function resetUserPassword(id: string, actor: Actor): Promise<{ temporaryPassword: string }> {
+/** sendEmail: also emails the new password to the account's own address. The admin sees it once either way */
+export async function resetUserPassword(id: string, input: { sendEmail?: boolean }, actor: Actor): Promise<{ temporaryPassword: string; emailStatus: EmailStatus }> {
   // Resetting revokes every session, which would lock the caller out of their own account
   if (actor.id === id) throw new AppError(400, 'CANNOT_RESET_SELF', 'Anda tidak dapat mereset kata sandi akun sendiri. Gunakan menu Ganti Kata Sandi.')
   const { temporaryPassword, passwordHash } = await newTemporaryPassword()
-  await db.transaction(async (tx) => {
+  const account = await db.transaction(async (tx) => {
     // Locked first, so a role added or removed at the same moment can't slip past the check below
-    const [user] = await tx.select({ id: users.id }).from(users).where(eq(users.id, id)).for('update')
+    const [user] = await tx.select({ name: users.name, email: users.email }).from(users).where(eq(users.id, id)).for('update')
     if (!user) throw notFound()
     // A student's temporary password only reaches their own email (Aktifkan akun login, Kirim ulang), never a screen
     // (ARCHITECTURE section 7, SAK-22). A student who is also a pegawai keeps the reset.
     const roles = (await tx.select({ role: userRoles.role }).from(userRoles).where(eq(userRoles.userId, id))).map((r) => r.role)
     if (roles.includes('mahasiswa') && !roles.some((r) => (EMPLOYEE_ROLES as readonly string[]).includes(r)))
       throw new AppError(409, 'STUDENT_PASSWORD_BY_EMAIL', 'Kata sandi mahasiswa hanya dikirim ke email mahasiswa sendiri. Buka Mahasiswa, centang mahasiswa itu saja, lalu Aktifkan akun login dengan Kirim ulang. Itu juga untuk mahasiswa yang lupa kata sandinya.')
-    const [row] = await tx.update(users).set({ passwordHash, mustChangePassword: true, passwordSetAt: new Date(), updatedAt: new Date() }).where(eq(users.id, id)).returning({ id: users.id })
-    if (!row) throw notFound()
+    if (input.sendEmail && !user.email) throw new AppError(409, 'NO_EMAIL', 'Akun ini belum punya email, jadi kata sandinya tidak bisa dikirim. Reset tanpa mengirim email, lalu berikan kata sandinya langsung.')
+    await tx.update(users).set({ passwordHash, mustChangePassword: true, passwordSetAt: new Date(), updatedAt: new Date() }).where(eq(users.id, id))
     await revokeUserSessions(id, {}, tx)
-    await recordAudit({ actorId: actor.id, action: 'user.password_reset', entityType: 'user', entityId: id, ip: actor.ip }, tx)
+    // An emailed password's row records the address it goes to (ARCHITECTURE 7.2)
+    const after = input.sendEmail && getMailer() ? { email: user.email } : undefined
+    await recordAudit({ actorId: actor.id, action: 'user.password_reset', entityType: 'user', entityId: id, after, ip: actor.ip }, tx)
+    return user
   })
-  return { temporaryPassword }
+  // After the commit: the reset stands whether or not the email goes out
+  const emailStatus = input.sendEmail && account.email ? await emailTemporaryPassword({ userId: id, name: account.name, email: account.email }, temporaryPassword, PASSWORD_RESET) : 'not_requested'
+  return { temporaryPassword, emailStatus }
 }
 
 /**
