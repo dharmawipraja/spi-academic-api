@@ -1,4 +1,4 @@
-import { and, eq, getTableColumns, inArray, isNull, like } from 'drizzle-orm'
+import { and, eq, getTableColumns, inArray, isNotNull, isNull, like } from 'drizzle-orm'
 import { expect, test, vi } from 'vitest'
 import { createApp } from '../src/app.ts'
 import { db } from '../src/db/client.ts'
@@ -192,6 +192,25 @@ test('reset in production leaves partners alone, even one named like a demo part
 test('seeds on another date too', async () => {
   const { created } = await seedDemo(ownerDb, { now: new Date('2026-03-01T00:00:00Z') })
   expect(created).toBeGreaterThanOrEqual(110)
+})
+
+// D1's second semester is its magang, so from August until the September intake hardly any D1 student is In house
+test('seeds in August too: Lulus D1 students stand in where too few are In house for the ones who continue', async () => {
+  await seedDemo(ownerDb, { now: new Date('2026-08-20T00:00:00Z') })
+  expect(await db.select().from(studentProfiles).where(isNotNull(studentProfiles.previousProfileId))).toHaveLength(5)
+})
+
+test('the intakes and the MoU terms move along with the years, so a later year still has students of every status', async () => {
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date('2030-11-10T02:00:00Z') })
+  try {
+    await seedDemo(ownerDb)
+    const first = await db.selectDistinct({ year: studentProfiles.intakeYear }).from(studentProfiles).where(isNull(studentProfiles.previousProfileId)).orderBy(studentProfiles.intakeYear)
+    expect(first.map((r) => r.year)).toEqual([2026, 2027, 2028, 2029, 2030])
+    expect(new Set((await db.select({ status: currentPeriods.status }).from(currentPeriods)).map((r) => r.status))).toEqual(new Set(['in_house', 'training', 'cuti', 'keluar', 'lulus', 'naik_program']))
+    expect((await db.select().from(partners)).filter((p) => p.endDate < '2030-11-10')).toEqual([])
+  } finally {
+    vi.useRealTimers()
+  }
 })
 
 test('every Training student gets a demo dosen as pembimbing and a Tempat magang', async () => {

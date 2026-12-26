@@ -135,7 +135,12 @@ export async function resetDemo(db: DbOrTx, opts: { nodeEnv?: string } = {}): Pr
 }
 
 const KELAS_LABELS = ['A', 'B', 'C']
-const DEMO_YEARS = [2022, 2023, 2024, 2025, 2026]
+// The five newest intakes on that day, counted by their Reguler (September), so there is always one just begun
+const intakeYears = (now: number) => {
+  const year = Number(witaDate(new Date(now)).slice(0, 4))
+  const last = entryOf(year, 'reguler').getTime() <= now ? year : year - 1
+  return [last - 4, last - 3, last - 2, last - 1, last]
+}
 
 // Kelas A, B and C (as codes such as FBS2-26A) of one jurusan, program and tahun masuk, oldest label first. Made only when missing, so a re-seed (or a
 // real kelas of the same name) keeps them. The reset leaves them too, like the jurusan: they carry no demo mark, and
@@ -186,14 +191,17 @@ export async function seedDemo(db: DbOrTx, opts: { nodeEnv?: string; now?: Date;
       .limit(1)
     if (real) throw new Error('Database sudah berisi mahasiswa asli; seed:demo dibatalkan')
     await resetDemo(tx)
-    const partnerIds = (await tx.insert(partners).values(DEMO_PARTNERS).returning({ id: partners.id })).map((p) => p.id)
+    const now = (opts.now ?? new Date()).getTime()
+    const years = intakeYears(now)
+    // The MoU terms are written for the 2026 intake and move along with the newest one, so they don't all end
+    const moved = (day: string) => `${Number(day.slice(0, 4)) + defined(years.at(-1)) - 2026}${day.slice(4)}`
+    const partnerIds = (await tx.insert(partners).values(DEMO_PARTNERS.map((p) => ({ ...p, startDate: moved(p.startDate), endDate: moved(p.endDate) }))).returning({ id: partners.id })).map((p) => p.id)
 
     const jurusanRows = await tx.select({ id: jurusan.id, code: jurusan.code }).from(jurusan).orderBy(jurusan.code)
     const wanted = ['FBP', 'FBS', 'HK'].map((code) => jurusanRows.find((j) => j.code === code))
     if (wanted.some((j) => !j)) throw new Error('Jurusan FBP, FBS dan HK belum ada; jalankan seed data acuan dulu')
     const rng = mulberry32(20261105)
     const int = (n: number) => Math.floor(rng() * n)
-    const now = (opts.now ?? new Date()).getTime()
     const sequence = new Map<string, number>()
     let created = 0
 
@@ -228,7 +236,7 @@ export async function seedDemo(db: DbOrTx, opts: { nodeEnv?: string; now?: Date;
     const kelas = new Map<string, string[]>()
     // An intake that hasn't started yet (Non-reguler of this year, before February) has no kelas and no students
     const started = (year: number, wave: IntakeWave) => entryOf(year, wave).getTime() <= now
-    for (const year of DEMO_YEARS) for (const wave of INTAKE_WAVES) for (const j of wanted) for (const level of ['d1', 'd2', 'd3'] as const) {
+    for (const year of years) for (const wave of INTAKE_WAVES) for (const j of wanted) for (const level of ['d1', 'd2', 'd3'] as const) {
       if (started(year, wave)) kelas.set(`${j!.id} ${level} ${year} ${wave}`, await demoKelas(tx, j!.id, level, year, now, wave))
     }
     const roundDeadline = witaDate(new Date(now - 120 * 86_400_000))
@@ -240,7 +248,7 @@ export async function seedDemo(db: DbOrTx, opts: { nodeEnv?: string; now?: Date;
       })
       .returning({ id: graduationRounds.id }))
 
-    for (const year of DEMO_YEARS) {
+    for (const year of years) {
       for (const wave of INTAKE_WAVES) {
         if (!started(year, wave)) continue
         const entry = entryOf(year, wave)
@@ -347,8 +355,9 @@ async function seedUpgraders(db: DbOrTx, now: Date): Promise<void> {
       .innerJoin(students, eq(students.id, studentProfiles.studentId))
       .innerJoin(currentPeriods, eq(currentPeriods.studentProfileId, studentProfiles.id))
       .where(and(eq(studentProfiles.level, 'd1'), eq(currentPeriods.status, status))).orderBy(students.nim)
-  const [inHouse, chain, skipper] = await d1('in_house')
-  const [graduate] = await d1('lulus')
+  const [graduate, ...graduates] = await d1('lulus')
+  // From August until the September intake every D1 is in its magang semester and few are In house: Lulus ones stand in
+  const [inHouse, chain, skipper] = [...await d1('in_house'), ...graduates]
   if (!inHouse || !chain || !skipper || !graduate) throw new Error('Mahasiswa D1 contoh tidak cukup untuk yang lanjut program')
   const year = Number(witaDate(now).slice(0, 4))
   const actor = { id: null, ip: null }
