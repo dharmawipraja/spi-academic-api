@@ -362,6 +362,41 @@ test('cancel after an upgrade from Cuti in a kelas gives the kelas back, without
   expect(log.after).toEqual({ status: 'cuti', statusSince: '2026-02-01' })
 })
 
+// The undo finds the kelas by the moment Lanjut program ended it, so an earlier move or a kelas left before doesn't mislead it
+test.each<[string, ('A' | 'B' | null)[], 'A' | 'B' | null]>([
+  ['moved from A to B', ['B'], 'B'],
+  ['moved to B and back to A', ['B', 'A'], 'A'],
+  ['taken out of A', [null], null],
+])('cancel puts a student %s back where Lanjut program found them, a second time too', async (_, moves, back) => {
+  const cookie = await cookieFor(app)
+  const kelas = { A: (await makeCohort({ level: 'd1', intakeYear: 2025, label: 'A' })).id, B: (await makeCohort({ level: 'd1', intakeYear: 2025, label: 'B' })).id }
+  const s = await d1({ cohortId: kelas.A })
+  for (const to of moves) expect((await call(app, 'PATCH', `/api/students/${s.profileId}`, { cookie, json: { cohortId: to && kelas[to] } })).status).toBe(200)
+  const memberships = () => db.select().from(cohortMemberships).where(eq(cohortMemberships.studentProfileId, s.profileId)).orderBy(cohortMemberships.startedAt)
+  const before = await memberships()
+  for (let time = 1; time <= 2; time++) {
+    const d2 = await (await lanjut(s.profileId)).json()
+    expect(await openKelas(s.profileId)).toHaveLength(0)
+    const res = await cancel(d2.id)
+    expect(res.status).toBe(200)
+    expect((await res.json()).cohort?.id ?? null).toBe(back && kelas[back])
+    expect(await memberships()).toEqual(before)
+  }
+})
+
+test('cancel gives no kelas back once the kelas left is deleted, not the one before it', async () => {
+  const cookie = await cookieFor(app)
+  const kelasA = await makeCohort({ level: 'd1', intakeYear: 2025, label: 'A' })
+  const kelasB = await makeCohort({ level: 'd1', intakeYear: 2025, label: 'B' })
+  const s = await d1({ cohortId: kelasA.id })
+  expect((await call(app, 'PATCH', `/api/students/${s.profileId}`, { cookie, json: { cohortId: kelasB.id } })).status).toBe(200)
+  const d2 = await (await lanjut(s.profileId)).json()
+  expect((await call(app, 'DELETE', `/api/cohorts/${kelasB.id}`, { cookie })).status).toBe(204)
+  const res = await cancel(d2.id)
+  expect(res.status).toBe(200)
+  expect(await res.json()).toMatchObject({ id: s.profileId, status: 'in_house', cohort: null })
+})
+
 test('cancel gives no kelas back once Tahun masuk no longer fits it', async () => {
   const kelasA = await makeCohort({ level: 'd1', intakeYear: 2025, label: 'A' })
   const s = await d1({ cohortId: kelasA.id })
